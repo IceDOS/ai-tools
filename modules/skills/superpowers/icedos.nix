@@ -41,10 +41,13 @@ in
                 hash
                 ;
             };
-            # A fresh bootstrap timestamp per request changes pi-clm's prefix digest and discards every projection.
+            # pi-clm digests the raw prefix: a fresh timestamp, or a tool result echoing the marker
+            # (which stops injection), changes it and discards every projection.
             postPatch = ''
               substituteInPlace .pi/extensions/superpowers.ts \
-                --replace-fail 'timestamp: Date.now(),' 'timestamp: 0,'
+                --replace-fail 'timestamp: Date.now(),' 'timestamp: 0,' \
+                --replace-fail 'event.messages.some(messageContainsBootstrap)' \
+                  'event.messages.some((m) => (m as { role?: unknown }).role === "user" && messageContainsBootstrap(m))'
             '';
           };
 
