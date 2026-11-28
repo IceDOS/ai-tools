@@ -31,13 +31,21 @@ in
           _file = "icedos-superpowers";
           has = name: icedosLib.hasModule { inherit config repoUrl name; };
           cfg = config.icedos.ai-tools.skills.superpowers;
-          src = pkgs.fetchFromGitHub {
-            inherit (cfg)
-              owner
-              repo
-              rev
-              hash
-              ;
+          src = pkgs.applyPatches {
+            name = "superpowers-source";
+            src = pkgs.fetchFromGitHub {
+              inherit (cfg)
+                owner
+                repo
+                rev
+                hash
+                ;
+            };
+            # A fresh bootstrap timestamp per request changes pi-clm's prefix digest and discards every projection.
+            postPatch = ''
+              substituteInPlace .pi/extensions/superpowers.ts \
+                --replace-fail 'timestamp: Date.now(),' 'timestamp: 0,'
+            '';
           };
 
           # Checks if claude-plugins-official is already defined in claude-code user marketplaces.
