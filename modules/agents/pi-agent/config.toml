@@ -114,6 +114,8 @@ version = ""
 [icedos.ai-tools.pi-agent.extensions.todo]
 # rpiv-todo: live todo overlay that survives /reload and compaction; skips the "todo" builtin.
 enable = true
+# Re-shows open tasks to the model each request, since pi-clm and compaction drop the old todo results.
+reminder = true
 # Exact npm version to pin, e.g. "2.15.0"; "" installs the newest release once.
 version = ""
 

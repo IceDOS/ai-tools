@@ -127,6 +127,7 @@
 
           todo = {
             enable = mkBoolOption { default = e.todo.enable; };
+            reminder = mkBoolOption { default = e.todo.reminder; };
             version = mkStrOption { default = e.todo.version; };
           };
 
@@ -512,6 +513,10 @@
               path = substituteTs "vpn-row.ts" ./extensions/vpn-row.ts {
                 vpnRotate = "${pkgs.vpn-rotate}/bin/vpn-rotate";
               };
+            }
+            ++ lib.optional (ext.todo.enable && ext.todo.reminder) {
+              name = "todo-reminder.ts";
+              path = ./extensions/todo-reminder.ts;
             }
             ++ lib.optional (rlm.enable && rlm.childViewer) {
               name = "rlm-children.ts";
