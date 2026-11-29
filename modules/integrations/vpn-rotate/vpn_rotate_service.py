@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-DEBOUNCE_S = int(os.environ.get("VPN_ROTATE_DEBOUNCE_S", "60"))
+DEBOUNCE_S = int(os.environ.get("VPN_ROTATE_DEBOUNCE_S", "30"))
 PROBE_TIMEOUT_S = 6
 START_TIMEOUT_S = 20
 SETTLE_S = 2
@@ -1396,8 +1396,18 @@ class VpnService:
             "egressIp": state.current_ip,
         }
 
+    async def _wait_out_retry(self, session_id):
+        # This session already retried on the current server; another instant retry only hammers it.
+        state = self.rotator.state
+        if not session_id or state.mode != "tunnel" or session_id not in state.debounced_sessions:
+            return
+        wait = DEBOUNCE_S - (self.rotator.now() - state.last_rotation_time)
+        if wait > 0:
+            await asyncio.to_thread(self.rotator.sleep, wait)
+
     async def handle_rotate(self, req):
         session_id = req.get("session_id") or req.get("session", "")
+        await self._wait_out_retry(session_id)
         cached = self._try_debounce(session_id)
         if cached:
             return cached

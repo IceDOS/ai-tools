@@ -887,17 +887,30 @@ def test_debounce_only_applies_while_tunnelling(tmp_path):
     svc = service.VpnService(rotator, sock_path=tmp_path / "svc.sock", tick_interval_s=3600)
     first = run(svc.handle_rotate({"session": "s1", "errorKind": "rate_limit"}))
     assert first["ok"] is True and not first.get("debounced")
-    second = run(svc.handle_rotate({"session": "s1", "errorKind": "rate_limit"}))
+    second = run(svc.handle_rotate({"session": "s2", "errorKind": "rate_limit"}))
     assert second["debounced"] is True
     assert len(tunnel.starts) == 1
-    assert state.debounced_sessions == ["s1"]
-    third = run(svc.handle_rotate({"session": "s2", "errorKind": "rate_limit"}))
-    assert third["debounced"] is True
-    assert len(tunnel.starts) == 1
+    assert state.debounced_sessions == ["s1", "s2"]
     clock.t += service.DEBOUNCE_S
-    fourth = run(svc.handle_rotate({"session": "s2", "errorKind": "rate_limit"}))
-    assert fourth["ok"] is True and not fourth.get("debounced")
+    third = run(svc.handle_rotate({"session": "s3", "errorKind": "rate_limit"}))
+    assert third["ok"] is True and not third.get("debounced")
     assert len(tunnel.starts) == 2
+
+
+def test_debounced_session_waits_out_the_window_before_rotating(tmp_path):
+    clock = FakeClock()
+    rotator, state, tunnel, _ = make_rotator(tmp_path, clock=clock)
+    svc = service.VpnService(rotator, sock_path=tmp_path / "svc.sock", tick_interval_s=3600)
+    run(svc.handle_rotate({"session": "s1", "errorKind": "rate_limit"}))
+    rotated_at = state.last_rotation_time
+    assert run(svc.handle_rotate({"session": "s2", "errorKind": "rate_limit"}))["debounced"] is True
+    # s2 already had its free retry on this server, so it waits for the next window and rotates.
+    again = run(svc.handle_rotate({"session": "s2", "errorKind": "rate_limit"}))
+    assert again["ok"] is True and not again.get("debounced")
+    assert clock.t >= rotated_at + service.DEBOUNCE_S
+    assert len(tunnel.starts) == 2
+    # s1 has not retried on the new server yet, so it gets the debounced retry.
+    assert run(svc.handle_rotate({"session": "s1", "errorKind": "rate_limit"}))["debounced"] is True
 
 
 def test_socket_roundtrip(tmp_path):

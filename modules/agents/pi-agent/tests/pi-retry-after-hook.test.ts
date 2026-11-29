@@ -7,6 +7,10 @@ import { spawnSync } from "node:child_process";
 
 const patcher = new URL("../patches/pi-retry-after-hook.mjs", import.meta.url).pathname;
 const CALL = "this._replaceMessageInPlace(event.message, normalized);";
+const EMIT = "emit({ attempt: this._retryAttempt, maxAttempts: settings.maxRetries });";
+const RESET = "this._retryAttempt = 0;";
+const STATUS = "const m = `Retrying (${attempt}/${maxAttempts}) in ${s}s`;";
+const SESSION = `${RESET}\n${CALL}\n${EMIT}\n`;
 
 function dist(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "pi-patch-"));
@@ -21,15 +25,26 @@ function dist(files: Record<string, string>) {
 const run = (dir: string) => spawnSync("node", [patcher, dir], { encoding: "utf8" });
 
 test("patches the bundle copy and the ESM core, and is idempotent", () => {
-  const dir = dist({ "bundle/chunks/c.js": `if (r) { ${CALL} }`, "core/agent-session.js": `${CALL}\n` });
+  const dir = dist({
+    "bundle/chunks/c.js": `${SESSION}${STATUS}\n`,
+    "core/agent-session.js": SESSION,
+    "modes/status-indicator.js": `${STATUS}\n`,
+  });
   try {
     assert.equal(run(dir).status, 0);
     for (const file of ["bundle/chunks/c.js", "core/agent-session.js"]) {
       const text = readFileSync(join(dir, file), "utf8");
-      assert.ok(text.includes("this._retryAttempt = 0;"), file);
+      assert.ok(text.includes("(this._retryAttempt = 0, this._hookRetries = void 0)"), file);
+      assert.ok(text.includes(`${CALL} this._hookRetries = (this._hookRetries ?? 0) + this._retryAttempt; ${RESET}`), file);
+      assert.ok(text.includes("attempt: this._retryAttempt + (this._hookRetries ?? 0)"), file);
       assert.ok(text.includes("patched:"), file);
     }
+    for (const file of ["bundle/chunks/c.js", "modes/status-indicator.js"]) {
+      assert.ok(readFileSync(join(dir, file), "utf8").includes("Retrying (${maxAttempts ? `${attempt}/${maxAttempts}` : attempt})"), file);
+    }
+    const before = readFileSync(join(dir, "bundle/chunks/c.js"), "utf8");
     assert.equal(run(dir).status, 0);
+    assert.equal(readFileSync(join(dir, "bundle/chunks/c.js"), "utf8"), before);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -45,7 +60,7 @@ test("fails when nothing matches", () => {
 });
 
 test("fails when only the ESM core matches", () => {
-  const dir = dist({ "core/agent-session.js": `${CALL}\n` });
+  const dir = dist({ "core/agent-session.js": SESSION });
   try {
     const result = run(dir);
     assert.equal(result.status, 1);
@@ -56,11 +71,34 @@ test("fails when only the ESM core matches", () => {
 });
 
 test("fails when one file holds two replacements", () => {
-  const dir = dist({ "bundle/chunks/c.js": `${CALL} ${CALL}` });
+  const dir = dist({ "bundle/chunks/c.js": `${CALL} ${CALL} ${EMIT}` });
   try {
     const result = run(dir);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /2 message_end replacements/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("fails when pi no longer emits the retry attempt the way the patch expects", () => {
+  const dir = dist({ "bundle/chunks/c.js": `${CALL}\n${STATUS}\n` });
+  try {
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /0 auto_retry_start attempt fields/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fails when the bundle has no retry status line", () => {
+  const dir = dist({ "bundle/chunks/c.js": SESSION });
+  try {
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /no bundle retry status line/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
