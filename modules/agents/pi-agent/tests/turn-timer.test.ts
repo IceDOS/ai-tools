@@ -74,7 +74,7 @@ function harness(hasUI = true) {
   return { emit, notifications, ctx };
 }
 
-test("agent_start and agent_end notify the elapsed time and completion time", () => {
+test("agent_start and agent_settled notify the elapsed time and completion time", () => {
   const originalNow = Date.now;
   let current = new Date(2026, 10, 18, 21, 47, 43).getTime();
   Date.now = () => current;
@@ -84,7 +84,7 @@ test("agent_start and agent_end notify the elapsed time and completion time", ()
     emit("agent_start");
 
     current += 77 * 1000;
-    emit("agent_end", { messages: [] });
+    emit("agent_settled", { aborted: false });
 
     assert.equal(notifications.length, 1);
     assert.equal(notifications[0], `${lib.IDLE} Worked for 1m 17s · done 9:49 PM`);
@@ -93,13 +93,13 @@ test("agent_start and agent_end notify the elapsed time and completion time", ()
   }
 });
 
-test("agent_end without agent_start does not notify", () => {
+test("agent_settled without agent_start does not notify", () => {
   const { emit, notifications } = harness();
-  emit("agent_end", { messages: [] });
+  emit("agent_settled", { aborted: false });
   assert.equal(notifications.length, 0);
 });
 
-test("agent_end does not notify when hasUI is false", () => {
+test("agent_settled does not notify when hasUI is false", () => {
   const originalNow = Date.now;
   let current = 1000;
   Date.now = () => current;
@@ -108,7 +108,7 @@ test("agent_end does not notify when hasUI is false", () => {
     const { emit, notifications } = harness(false);
     emit("agent_start");
     current += 42 * 1000;
-    emit("agent_end", { messages: [] });
+    emit("agent_settled", { aborted: false });
 
     assert.equal(notifications.length, 0);
   } finally {
@@ -127,7 +127,7 @@ test("session_start clears an in-flight timer", () => {
     current += 42 * 1000;
 
     emit("session_start", { reason: "startup" });
-    emit("agent_end", { messages: [] });
+    emit("agent_settled", { aborted: false });
 
     assert.equal(notifications.length, 0);
   } finally {
@@ -146,7 +146,7 @@ test("consecutive agent runs measure each run independently", () => {
     // First run: 42s
     emit("agent_start");
     current += 42 * 1000;
-    emit("agent_end", { messages: [] });
+    emit("agent_settled", { aborted: false });
 
     assert.equal(notifications.length, 1);
     assert.equal(notifications[0], `${lib.IDLE} Worked for 42s · done 9:00 PM`);
@@ -157,10 +157,30 @@ test("consecutive agent runs measure each run independently", () => {
     // Second run: 77s
     emit("agent_start");
     current += 77 * 1000;
-    emit("agent_end", { messages: [] });
+    emit("agent_settled", { aborted: false });
 
     assert.equal(notifications.length, 2);
     assert.equal(notifications[1], `${lib.IDLE} Worked for 1m 17s · done 9:11 PM`);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("auto-retry runs inside one turn notify once, timed from the first run", () => {
+  const originalNow = Date.now;
+  let current = new Date(2026, 10, 18, 21, 0, 0).getTime();
+  Date.now = () => current;
+
+  try {
+    const { emit, notifications } = harness();
+    for (let i = 0; i < 3; i++) {
+      emit("agent_start");
+      current += 10 * 1000;
+      emit("agent_end", { messages: [] });
+    }
+    assert.equal(notifications.length, 0);
+    emit("agent_settled", { aborted: false });
+    assert.deepEqual(notifications, [`${lib.IDLE} Worked for 30s · done 9:00 PM`]);
   } finally {
     Date.now = originalNow;
   }

@@ -35,6 +35,8 @@ CANDIDATE_COST_S = START_TIMEOUT_S + SETTLE_S + PROBE_TIMEOUT_S
 # A server is flagged after this many failures within STRIKE_WINDOW_S, not on the first one.
 STRIKES_TO_FLAG = 3
 STRIKE_WINDOW_S = 900
+# A session failing again within this long after failing on another server blames its prompt, not the server.
+PROMPT_FAIL_WINDOW_S = 600
 ALL_FAILED_RETRY_S = 180
 LOG_LINES = 200
 CERT_REFRESH_BELOW_S = 6 * HOUR_S
@@ -708,6 +710,8 @@ class VpnState:
         self.seen_paths = []
         self.flagged_paths = {}
         self.path_secret = None
+        self.identity_at = 0
+        self.session_failures = {}
         self.load()
 
     def clean_expired(self):
@@ -814,6 +818,7 @@ class VpnState:
                 "rateLimitedCountriesCount": len(r_countries),
                 "rotating": self.is_rotating,
                 "rotatedAt": self.last_rotation_time,
+                "identityAt": self.identity_at,
                 "seenPaths": self.seen_paths,
                 "flaggedPaths": self.flagged_paths,
             }
@@ -886,6 +891,28 @@ class VpnState:
                 if path not in self.seen_paths:
                     self.seen_paths.append(path)
         self.save()
+
+    def remask_paths(self):
+        # OpenCode also limits a spent prompt prefix, which keeps the masked cwd, so each new IP gets a new one.
+        with self.lock:
+            old = self.flagged_paths
+            self.path_secret = secrets.token_hex(16)
+            used = set(old.values())
+            updated = {}
+            for path in sorted(set(old) | set(self.seen_paths)):
+                updated[path] = self._mask_token(path, used)
+                used.add(updated[path])
+            self.flagged_paths = updated
+            self.seen_paths = []
+            self.identity_at = self.now_fn()
+
+    def blames_server(self, session_id, server):
+        # A prompt that already failed elsewhere would fail here too, so this failure says nothing about the server.
+        now = self.now_fn()
+        last = self.session_failures.get(session_id) if session_id else None
+        if session_id:
+            self.session_failures[session_id] = (server, now)
+        return not last or last[0] == server or now - last[1] > PROMPT_FAIL_WINDOW_S
 
     def flag_country(self, country, ttl=DEFAULT_FLAGGED_TTL_S, reason="rate_limit"):
         if not country:
@@ -980,6 +1007,7 @@ class VpnState:
             self.all_rate_limited = False
             self.min_refresh_in = 0
             self.server_strikes.clear()
+            self.session_failures.clear()
             self.seen_paths.clear()
             self.flagged_paths.clear()
         self.save()
@@ -1174,14 +1202,18 @@ class VpnRotator:
             # A reset while the local tunnel is down says nothing about the server.
             if flag_current and (kind != "connection" or self.tunnel.running()):
                 server = self.state.current_server or self.tunnel.server
-                self.log(f"strike on current server {server} ({self.state.current_ip})")
-                self.state.strike_server(
-                    server,
-                    ip=self.state.current_ip,
-                    country=self.state.current_country,
-                    reason="connection" if kind == "connection" else "rate_limit",
-                    model=None if kind == "connection" else model,
-                )
+                session_id = req.get("session_id") or req.get("session", "")
+                if kind != "connection" and not self.state.blames_server(session_id, server):
+                    self.log(f"session already failed on another server; not striking {server}")
+                else:
+                    self.log(f"strike on current server {server} ({self.state.current_ip})")
+                    self.state.strike_server(
+                        server,
+                        ip=self.state.current_ip,
+                        country=self.state.current_country,
+                        reason="connection" if kind == "connection" else "rate_limit",
+                        model=None if kind == "connection" else model,
+                    )
                 failed_servers.add(server)
         else:
             host_ip = self._get_ip(False)
@@ -1408,6 +1440,9 @@ class VpnService:
     async def handle_rotate(self, req):
         session_id = req.get("session_id") or req.get("session", "")
         await self._wait_out_retry(session_id)
+        # Every retry, debounced or not, goes out under new masks and OpenCode session ids.
+        self.rotator.state.remask_paths()
+        self.rotator.state.save()
         cached = self._try_debounce(session_id)
         if cached:
             return cached

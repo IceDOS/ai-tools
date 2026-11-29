@@ -546,9 +546,10 @@ function checkGlobalRotationEpoch(): boolean {
   try {
     if (fs.existsSync(statePath())) {
       const s = JSON.parse(fs.readFileSync(statePath(), "utf8"));
-      // rotatedAt only moves when a rotation finishes; `at` moves on every save (debounce, flags).
-      if (s?.rotatedAt > lastKnownRotationEpoch) {
-        lastKnownRotationEpoch = s.rotatedAt;
+      // identityAt moves on every rate-limit retry, rotatedAt when a rotation finishes; `at` on every save.
+      const epoch = Math.max(Number(s?.rotatedAt) || 0, Number(s?.identityAt) || 0);
+      if (epoch > lastKnownRotationEpoch) {
+        lastKnownRotationEpoch = epoch;
         return true;
       }
     }

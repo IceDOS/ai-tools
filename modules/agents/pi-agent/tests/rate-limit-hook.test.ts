@@ -531,3 +531,21 @@ async function escAborts(key: string) {
   // The abort must skip the retry, not just cancel the hook.
   assert.deepEqual(compacts, []);
 }
+
+test("each retry rewrites one status line instead of adding chat notices, cleared on settle", async () => {
+  const notes: string[] = [];
+  const statuses: Array<string | undefined> = [];
+  const uiCtx = {
+    ...ctx,
+    hasUI: true,
+    ui: { notify: (m: string) => notes.push(m), setStatus: (key: string, text: string | undefined) => { assert.equal(key, "rate-limit"); statuses.push(text); } },
+  };
+  const handlers = lib.createHandlers([entry()], async () => true, 0);
+  await handlers.messageEnd({ message: failed("429") }, uiCtx);
+  await handlers.messageEnd({ message: failed("429") }, uiCtx);
+  assert.deepEqual(notes, []);
+  assert.ok(statuses.some((s) => s?.includes("press Esc to cancel")));
+  assert.equal(statuses.at(-1), "rate-limit hook ran for opencode (rate_limit), retrying");
+  handlers.settled(false);
+  assert.equal(statuses.at(-1), undefined);
+});

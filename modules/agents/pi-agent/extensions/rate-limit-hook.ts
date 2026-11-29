@@ -18,6 +18,7 @@ type Ctx = {
   hasUI?: boolean;
   ui: {
     notify(message: string, type?: "info" | "warning" | "error"): void;
+    setStatus?(key: string, text: string | undefined): void;
     onTerminalInput?(handler: (data: string) => { consume?: boolean } | undefined): () => void;
   };
   signal?: AbortSignal;
@@ -212,6 +213,20 @@ function notify(ctx: Ctx, text: string) {
   } catch {}
 }
 
+// One footer line that each retry rewrites, instead of chat lines piling up per try.
+let statusCtx: Ctx | undefined;
+function status(ctx: Ctx, text: string | undefined) {
+  try {
+    if (!ctx.hasUI) return;
+    if (!ctx.ui.setStatus) {
+      if (text) notify(ctx, text);
+      return;
+    }
+    ctx.ui.setStatus("rate-limit", text);
+    statusCtx = text ? ctx : undefined;
+  } catch {}
+}
+
 function createHandlers(hooks: Entry[], run: Run = runHook, maxRetries = MAX_RETRIES, fallback?: Fallback) {
   const state: State = { timeouts: 0, retries: 0 };
   const tried = new Set<string>();
@@ -272,7 +287,7 @@ function createHandlers(hooks: Entry[], run: Run = runHook, maxRetries = MAX_RET
     try {
       for (const entry of entries) {
         if (cancelled || signal?.aborted) return "cancelled";
-        notify(ctx, `running rate-limit hook for ${provider}... (press Esc to cancel)`);
+        status(ctx, `running rate-limit hook for ${provider}... (press Esc to cancel)`);
         const ok = await run(entry, body, signal);
         if (cancelled || signal?.aborted) return "cancelled";
         if (ok) return true;
@@ -297,7 +312,7 @@ function createHandlers(hooks: Entry[], run: Run = runHook, maxRetries = MAX_RET
       if (done === "cancelled") return undefined;
       if (!done) return await switchToFallback(message, ctx, kind);
       state.retries += 1;
-      notify(ctx, `rate-limit hook ran for ${provider}: ${message.errorMessage ?? ""}`);
+      status(ctx, `rate-limit hook ran for ${provider} (${kind}), retrying`);
       // The original text can hold names pi never retries, so it is replaced.
       return { message: { ...message, errorMessage: `rate limit: ${provider} hook ran (${kind}), retrying` } };
     },
@@ -338,11 +353,11 @@ function createHandlers(hooks: Entry[], run: Run = runHook, maxRetries = MAX_RET
         offEsc?.();
       }
       if (done === "cancelled") return;
-      if (done) notify(ctx, `rate-limit hook ran for ${provider}: ${text}`);
+      if (done) status(ctx, `rate-limit hook ran for ${provider} (${kind})`);
       const rotated = done === true;
       if (!rotated && !(await switchToFallback(message, ctx, kind))) return;
       compactRetries += 1;
-      notify(ctx, "compaction hit a provider limit; compacting again");
+      status(ctx, "compaction hit a provider limit; compacting again");
       // ctx.compact() aborts a live run, and a failed auto compaction still holds its controller.
       if (ctx.isIdle?.() === false) {
         pending = ctx;
@@ -360,6 +375,7 @@ function createHandlers(hooks: Entry[], run: Run = runHook, maxRetries = MAX_RET
     },
     // Esc, /new, /resume and a busy session all drop the parked compaction retry.
     settled(aborted = false) {
+      if (statusCtx) status(statusCtx, undefined);
       state.timeouts = 0;
       state.retries = 0;
       tried.clear();

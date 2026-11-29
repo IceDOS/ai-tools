@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as os from "node:os";
 import opencodeZenBun, {
   resetModelTable,
   toThinkingLevelMap,
@@ -334,6 +335,24 @@ function testOpencodeMimic() {
   assert.notStrictEqual(hdr(rotated)["x-opencode-session"], hdr(first)["x-opencode-session"]);
   assert.notStrictEqual(hdr(rotated)["x-opencode-project"], hdr(first)["x-opencode-project"]);
   assert.notStrictEqual(trace(rotated), trace(first));
+
+  // The service bumps identityAt on every rate-limit retry, even one that keeps the server.
+  const prevRuntime = process.env.XDG_RUNTIME_DIR;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zen-epoch-"));
+  process.env.XDG_RUNTIME_DIR = dir;
+  try {
+    const writeState = (s: unknown) => fs.writeFileSync(path.join(dir, "vpn-rotate.json"), JSON.stringify(s));
+    const base = Date.now(); // above any real epoch (seconds) read earlier
+    writeState({ rotatedAt: base, identityAt: base });
+    const before = hdr(shape([user]))["x-opencode-session"];
+    assert.strictEqual(hdr(shape([user]))["x-opencode-session"], before);
+    writeState({ rotatedAt: base, identityAt: base + 1 });
+    assert.notStrictEqual(hdr(shape([user]))["x-opencode-session"], before);
+  } finally {
+    if (prevRuntime === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = prevRuntime;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function testThinkingLevelMap() {

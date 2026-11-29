@@ -306,6 +306,40 @@ def test_rotate_direct_to_tunnel(tmp_path):
     assert len(state.rotations) == 1
 
 
+def test_every_retry_gets_new_masks_and_identity(tmp_path):
+    clock = FakeClock()
+    rotator, state, tunnel, _ = make_rotator(tmp_path, clock=clock)
+    svc = service.VpnService(rotator, sock_path=tmp_path / "svc.sock", tick_interval_s=3600)
+    state.register_path("/home/user/proj")
+    run(svc.handle_rotate({"session": "s1", "errorKind": "rate_limit"}))
+    first, first_at = state.flagged_paths["/home/user/proj"], state.identity_at
+    assert first.startswith("/home/") and state.seen_paths == []
+    clock.t += 1
+    # A debounced retry keeps the server but not the masks or the OpenCode session ids.
+    assert run(svc.handle_rotate({"session": "s2", "errorKind": "rate_limit"}))["debounced"] is True
+    assert len(tunnel.starts) == 1
+    assert state.flagged_paths["/home/user/proj"] not in (first, "/home/user/proj")
+    assert state.identity_at > first_at
+    assert json.loads((tmp_path / "runtime.json").read_text())["identityAt"] == state.identity_at
+
+
+def test_session_that_failed_elsewhere_does_not_strike_the_next_server(tmp_path):
+    rotator, state, tunnel, _ = make_rotator(
+        tmp_path, ips={"DE#1": "200.1.1.1", "NL#2": "200.1.1.2", "FR#3": "200.1.1.3"}
+    )
+    rotator.rotate({"session": "s1", "errorKind": "rate_limit"})
+    rotator.rotate({"session": "s1", "errorKind": "rate_limit", "retry": 1})
+    assert len(state.server_strikes["DE#1"]) == 1
+    second = state.current_server
+    # s1 failed on DE#1 and now on the next server: its prompt is spent, so only the server changes.
+    res = rotator.rotate({"session": "s1", "errorKind": "rate_limit", "retry": 1})
+    assert res["ok"] is True and res["server"] != second
+    assert not any(k.startswith(second) for k in state.server_strikes)
+    # A session that has not failed elsewhere still strikes.
+    rotator.rotate({"session": "s2", "errorKind": "rate_limit", "retry": 1})
+    assert any(k.startswith(res["server"]) for k in state.server_strikes)
+
+
 def test_rotate_probe_receives_proxy_environment(tmp_path):
     seen = []
     rotator, state, tunnel, _ = make_rotator(tmp_path, probe=lambda env: seen.append(dict(env)) or "200")

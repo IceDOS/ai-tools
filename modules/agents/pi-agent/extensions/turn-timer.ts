@@ -33,11 +33,12 @@ export const lib = { IDLE, compose, formatDuration, formatTime };
 export default function turnTimer(pi: ExtensionAPI): void {
   let startedAt: number | undefined;
 
+  // pi starts a new agent run for every auto-retry; one turn spans them all until it settles.
   pi.on("agent_start", () => {
-    startedAt = Date.now();
+    startedAt ??= Date.now();
   });
 
-  pi.on("agent_end", (_event, ctx) => {
+  pi.on("agent_settled", (_event, ctx) => {
     if (startedAt === undefined) return;
     const elapsedSeconds = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
     startedAt = undefined;

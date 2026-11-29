@@ -11,6 +11,7 @@ const EMIT = "emit({ attempt: this._retryAttempt, maxAttempts: settings.maxRetri
 const RESET = "this._retryAttempt = 0;";
 const STATUS = "const m = `Retrying (${attempt}/${maxAttempts}) in ${s}s`;";
 const SESSION = `${RESET}\n${CALL}\n${EMIT}\n`;
+const ERROR = 'if (message.stopReason === "error") { const errorMsg = message.errorMessage || "Unknown error"; }';
 
 function dist(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "pi-patch-"));
@@ -26,9 +27,10 @@ const run = (dir: string) => spawnSync("node", [patcher, dir], { encoding: "utf8
 
 test("patches the bundle copy and the ESM core, and is idempotent", () => {
   const dir = dist({
-    "bundle/chunks/c.js": `${SESSION}${STATUS}\n`,
+    "bundle/chunks/c.js": `${SESSION}${STATUS}\n${ERROR}\n`,
     "core/agent-session.js": SESSION,
     "modes/status-indicator.js": `${STATUS}\n`,
+    "modes/assistant-message.js": `${ERROR}\n`,
   });
   try {
     assert.equal(run(dir).status, 0);
@@ -41,6 +43,9 @@ test("patches the bundle copy and the ESM core, and is idempotent", () => {
     }
     for (const file of ["bundle/chunks/c.js", "modes/status-indicator.js"]) {
       assert.ok(readFileSync(join(dir, file), "utf8").includes("Retrying (${maxAttempts ? `${attempt}/${maxAttempts}` : attempt})"), file);
+    }
+    for (const file of ["bundle/chunks/c.js", "modes/assistant-message.js"]) {
+      assert.ok(readFileSync(join(dir, file), "utf8").includes('"error" && !message.errorMessage?.startsWith("rate limit: "))'), file);
     }
     const before = readFileSync(join(dir, "bundle/chunks/c.js"), "utf8");
     assert.equal(run(dir).status, 0);
@@ -83,7 +88,7 @@ test("fails when one file holds two replacements", () => {
 
 
 test("fails when pi no longer emits the retry attempt the way the patch expects", () => {
-  const dir = dist({ "bundle/chunks/c.js": `${CALL}\n${STATUS}\n` });
+  const dir = dist({ "bundle/chunks/c.js": `${CALL}\n${STATUS}\n${ERROR}\n` });
   try {
     const result = run(dir);
     assert.equal(result.status, 1);
@@ -99,6 +104,18 @@ test("fails when the bundle has no retry status line", () => {
     const result = run(dir);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /no bundle retry status line/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("fails when the bundle has no assistant error line", () => {
+  const dir = dist({ "bundle/chunks/c.js": `${SESSION}${STATUS}\n` });
+  try {
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /no bundle assistant error line/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
