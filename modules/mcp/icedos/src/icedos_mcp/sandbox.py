@@ -22,7 +22,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from . import config_files
+from . import config_files, core_override
 from .config import find_config_root
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -72,6 +72,16 @@ def _base_path(name: str) -> Path:
     return _meta_dir() / f"{name}.base"
 
 
+def _core_store(name: str) -> Path:
+    """Saved originals of a sandbox's core override: its flake.nix and flake.lock."""
+    return _meta_dir() / f"{name}.core"
+
+
+def core_store(root: Path) -> Path:
+    """The core override store of the sandbox at `root`."""
+    return _core_store(_check_name(root.name))
+
+
 def _check_name(name: str) -> str:
     if not _NAME_RE.match(name):
         raise ValueError(
@@ -115,6 +125,9 @@ def create(name: str = "") -> dict[str, Any]:
     dest = sandboxes_dir() / name
     if dest.exists():
         raise FileExistsError(f"sandbox '{name}' already exists")
+    # A sandbox deleted by hand leaves its meta behind; a new one must not inherit any of it.
+    for stale in (_base_path(name), _core_store(name)):
+        shutil.rmtree(stale, ignore_errors=True)
 
     try:
         _ = shutil.copytree(live, dest, symlinks=True, ignore=_ignore_top(live))
@@ -142,6 +155,7 @@ def create(name: str = "") -> dict[str, Any]:
 def _remove(name: str, path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
     shutil.rmtree(_base_path(name), ignore_errors=True)
+    shutil.rmtree(_core_store(name), ignore_errors=True)
     _meta_path(name).unlink(missing_ok=True)
 
 
@@ -168,7 +182,13 @@ def list_all() -> list[dict[str, Any]]:
 
 
 def delete(name: str) -> None:
-    _remove(name, resolve(name))
+    """Remove a sandbox and its meta; a directory deleted by hand still gets cleaned."""
+    _check_name(name)
+    try:
+        path = resolve(name)
+    except FileNotFoundError:
+        path = sandboxes_dir() / name
+    _remove(name, path)
 
 
 def _overrides_path(root: Path) -> Path:
@@ -178,13 +198,17 @@ def _overrides_path(root: Path) -> Path:
     return root / dirs[0] / config_files.OVERRIDES_FILE
 
 
-def read_overrides(root: Path) -> dict[str, str]:
-    """repo url -> overrideUrl set through set_override in this sandbox."""
+def _file_overrides(root: Path) -> dict[str, str]:
     path = _overrides_path(root)
     if not path.is_file():
         return {}
     data = tomllib.loads(path.read_text())
     return {r["url"]: r["overrideUrl"] for r in data.get("icedos", {}).get("repositories", [])}
+
+
+def read_overrides(root: Path) -> dict[str, str]:
+    """repo url (and core's flake input url) -> overrideUrl set through set_override here."""
+    return {**_file_overrides(root), **core_override.overrides(root, core_store(root))}
 
 
 def _configured_urls(root: Path) -> list[str]:
@@ -232,14 +256,12 @@ def _local_flake_url(path: str) -> str:
 
 
 def set_override(root: Path, repo: str, path: str) -> dict[str, Any]:
-    """Point `repo` at a local checkout in this sandbox, or clear it when `path` is empty.
-
-    The overrides go in their own config file inside the sandbox, so no user
-    config file changes. Core takes the first overrideUrl it sees for a url, so
-    one set by a file that loads earlier still wins; the result warns about it.
-    """
+    """Point `repo` (or core, the config flake's input) at a local checkout; empty `path` clears."""
+    if core_override.is_core(repo):
+        core = core_override.apply(root, repo, path, core_store(root))
+        return {"urls": [core["url"]], "overrides": read_overrides(root), "warnings": core["warnings"]}
     urls = _resolve_repo_urls(root, repo)
-    overrides = read_overrides(root)
+    overrides = _file_overrides(root)
     for url in urls:
         if path:
             overrides[url] = _local_flake_url(path)
@@ -293,14 +315,19 @@ def _same(a: Path, b: Path) -> bool:
     return not a.is_file() or a.read_bytes() == b.read_bytes()
 
 
-def _unified(left: Path, right: Path) -> str:
+def _unified(left: Path, right: Path, masked: dict[str, str] | None = None) -> str:
+    """Unified diff of two roots; `masked` replaces one file's right-hand text."""
     chunks: list[str] = []
     for rel in sorted(_tracked_files(left) | _tracked_files(right)):
         a, b = left / rel, right / rel
-        if _same(a, b):
+        replacement = (masked or {}).get(rel)
+        if replacement is None and _same(a, b):
             continue
         a_lines = _lines(a) if a.is_file() else []
-        b_lines = _lines(b) if b.is_file() else []
+        if replacement is not None:
+            b_lines: list[str] | None = replacement.splitlines(keepends=True)
+        else:
+            b_lines = _lines(b) if b.is_file() else []
         if a_lines is None or b_lines is None:
             chunks.append(f"Binary files a/{rel} and b/{rel} differ\n")
             continue
@@ -319,13 +346,14 @@ def diff(name: str) -> str:
 
     The left side is the snapshot taken at create time, so edits made to the
     live config later never show up as reverse hunks. A sandbox made before
-    snapshots existed falls back to the live config.
+    snapshots existed falls back to the live config. A core override is undone
+    first, so it never reads as a user edit.
     """
     sandbox = resolve(name)
     base = _base_path(name)
     if not base.is_dir():
         base = Path(_meta(name).get("source") or find_config_root())
-    return _unified(base, sandbox)
+    return _unified(base, sandbox, core_override.masked(sandbox, core_store(sandbox)))
 
 
 def live_drift(name: str) -> list[str]:

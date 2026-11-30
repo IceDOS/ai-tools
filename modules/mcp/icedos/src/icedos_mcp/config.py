@@ -320,13 +320,13 @@ def delete_value(dotted_path: str, file: str | None = None) -> list[Path]:
     return written
 
 
-def list_repositories() -> list[dict[str, Any]]:
+def list_repositories(core: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Every repository, one row per repo, folded over all its entries like core.
 
     Rows key on the base url (ref stripped). Modules and patches concatenate,
     `fetchDependencies = false` and `fetchOptionalDependencies = true` win when
     any entry sets them, and ``files`` lists every file with an entry. An
-    override set by sandbox_override_repo shows as ``sandbox_override``.
+    override shows as ``sandbox_override``; core's too, while it is set.
     """
     root = find_config_root()
     rows: dict[str, dict[str, Any]] = {}
@@ -357,6 +357,21 @@ def list_repositories() -> list[dict[str, Any]]:
             row["fetch_optional_dependencies"] |= r.get("fetchOptionalDependencies", False)
             row["patches"] += r.get("patches", [])
             row["input_patches"] += r.get("input-patches", [])
+    if core and core.get("active"):
+        row = rows.setdefault(
+            core["url"],
+            {
+                "url": core["url"],
+                "files": ["flake.nix"],
+                "override_url": "",
+                "modules": [],
+                "fetch_dependencies": True,
+                "fetch_optional_dependencies": False,
+                "patches": [],
+                "input_patches": [],
+            },
+        )
+        row["sandbox_override"] = core["override"]
     return list(rows.values())
 
 

@@ -79,12 +79,16 @@ Never hand-edit the config TOML or run `icedos rebuild` yourself. That writes th
 
 To build a module repo (ai-tools, apps, desktop and so on) from a local checkout, call `sandbox_override_repo(repo, path)`:
 
-- `repo` is the flake url (`github:icedos/ai-tools`, any ref) or the repo name (`ai-tools`) of a repository the config lists. Other repos are refused; add them with `add_repository` first.
+- `repo` is the flake url (`github:icedos/ai-tools`, any ref) or the repo name (`ai-tools`) of a repository the config lists. Other repos are refused; add them with `add_repository` first. `core` (or `github:icedos/core`) overrides core itself, the config flake's `inputs.icedos.url`.
 - `path` is the checkout holding the repo's `flake.nix`. An empty `path` clears the override.
 
-The server keeps overrides in its own file inside the sandbox. They never touch a config file, never show in `sandbox_diff`, and config writes never land there. Never set `overrideUrl` with `set_config_value` for testing. `sandbox_list` and `list_repositories` show each sandbox's overrides. An `overrideUrl` for the same url in a file that loads earlier still wins, and the tool returns a warning when that happens. `explore_repo`, `list_repo_tree` and `read_repo_file` read the overridden checkout too. Core itself is the flake input in `flake.nix`, not a repository, so this tool cannot override it.
+The server keeps repo overrides in its own file inside the sandbox. They never touch a config file, never show in `sandbox_diff`, and config writes never land there. Never set `overrideUrl` with `set_config_value` for testing. `sandbox_list` and `list_repositories` show each sandbox's overrides. An `overrideUrl` for the same url in a file that loads earlier still wins, and the tool returns a warning when that happens. `explore_repo`, `list_repo_tree` and `read_repo_file` read the overridden checkout too, and take `core` as a repo name.
+
+Core is not a repository, so a core override rewrites `inputs.icedos.url` in the sandbox's `flake.nix` to `path:<checkout>` and snapshots the original `flake.nix` and `flake.lock` as bytes in the sandbox meta. Clearing writes both back unchanged: switching the input re-locks the whole `icedos` subtree of the lock (its `cache-server` and `nixpkgs` pins come from the checkout), and re-locking `github:icedos/core` later would take HEAD instead of the cache-server rev. A lock change made while the override was on is discarded with it, and `sandbox_diff` shows neither file as an edit. While a path pin is in place, core's rebuild keeps it fresh with `nix flake update`.
 
 Edit the checkout with your normal file tools, then `rebuild` the sandbox. The build copies the checkout into the store, so later edits need another `rebuild`. Use `nix_eval` to confirm the result, e.g. `config.icedos.ai-tools.skills.pool`.
+
+When the user asks you to test core itself on their real config, a server started with `--live` takes the same call without `sandbox=`: only core works there (a repo override still needs a sandbox), it rewrites the live `flake.nix`, and the originals go to `$XDG_STATE_HOME/icedos-mcp/core-override/<hash of the config root>`, outside the config repo and the `.state` that rebuilds regenerate. A `path:` url the user set by hand becomes the saved original, and clearing with no saved override changes nothing. Rebuild afterwards for the switch to use it.
 
 ## Testing a config in a VM
 

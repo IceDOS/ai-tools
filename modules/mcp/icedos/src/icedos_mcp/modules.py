@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import tomllib
 
-from . import cli, config_files
+from . import cli, config_files, core_override
 
 logger = logging.getLogger("icedos-mcp.modules")
 
@@ -158,15 +158,8 @@ in
 map safe files
 """
 
-# A core checkout has both; module repos only have flake.nix/modules.
-_CORE_MARKERS = ("lib/repl-context.nix", "lib/icedos.nix")
-
 EVAL_MODE = "defaults, unconfigured"
 TEXT_MODE = "text-fallback"
-
-
-def _looks_like_core(path: Path) -> bool:
-    return all((path / marker).is_file() for marker in _CORE_MARKERS)
 
 
 def _config_root() -> Path | None:
@@ -186,7 +179,7 @@ def _find_core_root(anchor: Path) -> Path | None:
         if root is not None:
             candidates.append(root.parent / "core")
     for candidate in candidates:
-        if _looks_like_core(candidate):
+        if core_override.looks_like_core(candidate):
             return candidate
     return None
 
@@ -262,17 +255,27 @@ async def _fetch_raw_file(
     return resp.text if resp.status_code == 200 else None
 
 
+def _core_url(repo: str) -> str:
+    """A bare `core` becomes the github url, so every repo reader handles it the same."""
+    return core_override.CORE_URL if ":" not in repo and core_override.is_core(repo) else repo
+
+
 def _resolve_override_path(url: str) -> str | None:
     """Local checkout for `url` when the active config (sandbox or live) overrides it with path:.
 
-    Matches entries by base url across every loaded config file, the sandbox
-    overrides file included, and takes the first overrideUrl like core.
+    Core is the config flake's `inputs.icedos.url`, so it comes from flake.nix;
+    other repos take the first overrideUrl like core.
     """
     try:
         from .config import find_config_root
 
         root = find_config_root()
         want = config_files.base_url(url)
+        if want == core_override.CORE_URL:
+            local = core_override.checkout(root)
+            if local:
+                logger.info("Resolved %s -> local path %s", url, local)
+            return local
         for f in config_files.list_config_files(root):
             for repo_entry in config_files._read(f).get("icedos", {}).get("repositories", []) or []:
                 override = repo_entry.get("overrideUrl", "")
@@ -374,6 +377,7 @@ async def explore_github_repo(url: str) -> list[dict[str, Any]]:
     fall back to the GitHub API and text scraping.
     """
     # Overrides differ per sandbox, so check them before the GitHub cache.
+    url = _core_url(url)
     local_path = _resolve_override_path(url)
     if local_path:
         return await asyncio.to_thread(explore_local_repo, local_path)
@@ -539,7 +543,7 @@ def _resolve_repo_local_root(repo: str) -> str | None:
     """Local filesystem root for a `repo` arg, or None if it's an online GitHub ref.
 
     Accepts an absolute/relative local path, a 'path:...' prefix, or a 'github:' URL
-    that has a `path:` overrideUrl in config.toml (local override wins over GitHub).
+    that has a `path:` override (core's is its flake input), which wins over GitHub.
     """
     if repo.startswith("path:"):
         p = repo[len("path:") :]
@@ -576,7 +580,7 @@ async def read_repo_file(repo: str, path: str) -> str:
     raw.githubusercontent.com. `path` may be repo-relative ('modules/btop/icedos.nix')
     or module-root-relative ('btop/icedos.nix'). Raises FileNotFoundError if absent.
     """
-    local_root = _resolve_repo_local_root(repo)
+    local_root = _resolve_repo_local_root(_core_url(repo))
     if local_root is not None:
         for cand in _path_candidates(path):
             target = _safe_join(local_root, cand)
@@ -600,7 +604,7 @@ async def list_repo_tree(repo: str, subdir: str = "") -> list[str]:
     Local/override repos are walked on disk (skipping .git); a bare 'github:' ref uses
     the GitHub trees API (recursive). Returns repo-relative paths, sorted.
     """
-    local_root = _resolve_repo_local_root(repo)
+    local_root = _resolve_repo_local_root(_core_url(repo))
     if local_root is not None:
         base = Path(local_root).resolve()
         start = _safe_join(local_root, subdir) if subdir else base

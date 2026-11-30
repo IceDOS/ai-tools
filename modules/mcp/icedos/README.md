@@ -24,7 +24,8 @@ ICEDOS_CONFIG_DIR=/path/to/config icedos-mcp-server
 The server starts in sandbox mode. Every config, module, query, repo explorer, state,
 `nix_eval`, `get_diff` and `rebuild` call, and every resource, runs on a temp copy of
 the config (see Sandboxes below), and `rollback` and `gc` only accept `dry`. Only `--live` or `ICEDOS_MCP_LIVE=1` lets
-calls reach the real config. No tool argument can switch modes.
+calls reach the real config. No tool argument can switch modes. In sandbox mode nothing can write the live
+`flake.nix` or `flake.lock`, core overrides included; a live server can override core alone (see `sandbox_override_repo`).
 
 ### Config discovery
 
@@ -47,7 +48,7 @@ Every write runs under a per-root lock and re-reads the merged config. On any fa
 - `get_config`: the merged config (whole or by `section`); `file=` reads one file
 - `get_config_value`: one value by dotted path; `resolved=true` returns the effective option value and type from the index
 - `set_config_value`, `delete_config_value`: `validate` (default on) evals the generated flake. Delete takes `path|value` to drop the first matching array item, searching files in load order, and removes a key from every file that declares it
-- `list_repositories`: one row per repo, folded over all its entries by base url like core, with the files that list it, modules, fetch flags, patches, input-patches and any sandbox override
+- `list_repositories`: one row per repo, folded over all its entries by base url like core, with the files that list it, modules, fetch flags, patches, input-patches and any sandbox override. Core has no entry of its own, so its row (`files: ["flake.nix"]`) appears only while its flake input is overridden
 - `add_repository`: appends an entry (`override_url`, `patches`, `input_patches`, `fetch_deps`, `fetch_optional_deps`); refuses a repo any file already lists, refs ignored
 - `edit_user`: sets keys of `[icedos.users.<name>]`, each in the file that declares it
 - `list_config_files`: every config file in load order with whether core loads it
@@ -69,11 +70,11 @@ Every write runs under a per-root lock and re-reads the merged config. On any fa
 
 The config, module, query, repo explorer, state, input, `nix_eval`, `format_nix`, `get_diff` and `rebuild` tools take `sandbox=<name>`. Without it they use the server's default sandbox, which the server creates on first use and deletes on exit (also on SIGTERM and SIGHUP) when it has no changes. If something else deletes the default sandbox, the next call fails once with that news instead of quietly starting over. Resources read the same root as a call without `sandbox=`. In live mode, a call without `sandbox=` uses the real config. The sandbox choice applies per call, so agents sharing one server can each use their own sandbox.
 - `sandbox_create`: copies the live config into a new sandbox, with a random name unless you pass `name`
-- `sandbox_list`: the server mode, its default sandbox and every sandbox with path, source, creation time and repo overrides
+- `sandbox_list`: the server mode, its default sandbox and every sandbox with path, source, creation time and repo overrides (core's included)
 - `sandbox_diff`: unified diff of the sandbox's edits (`a/` as copied, `b/` the sandbox), ready to review or apply
 - `sandbox_inputs_diff`: flake input revs that differ between the sandbox and the live config, in `flake.lock` and `.state/flake.lock`
 - `sandbox_delete`: removes a sandbox and its snapshot; `gc` frees the store paths its builds made
-- `sandbox_override_repo`: builds a configured repo from a local checkout inside a sandbox (`repo` url or name, `path` to the checkout, empty `path` clears). The server writes the override to `configs/.icedos-mcp-overrides.toml` in the sandbox, one entry per exact url the config uses for that repo. Core loads that file like any other config, while `sandbox_diff` and every config write skip it. An `overrideUrl` for the same url in a file that loads earlier still wins, and the result warns about it. Repos the config does not list are refused
+- `sandbox_override_repo`: builds a configured repo, or core itself, from a local checkout inside a sandbox (`repo` url or name, `path` to the checkout, empty `path` clears). A repo override goes to `configs/.icedos-mcp-overrides.toml` in the sandbox, one entry per exact url the config uses for that repo. Core loads that file like any other config, while `sandbox_diff` and every config write skip it. An `overrideUrl` for the same url in a file that loads earlier still wins, and the result warns about it. Repos the config does not list are refused. Core is the config flake's `inputs.icedos.url`, so `repo: "core"` rewrites that line in the sandbox's `flake.nix` and snapshots the original `flake.nix` and `flake.lock` as bytes in the sandbox meta. Clearing writes both back, since a switch re-locks the whole `icedos` subtree and re-locking `github:icedos/core` later would take HEAD. A lock change made while overridden is discarded with the restore, and `sandbox_diff` shows neither file change. On a live server the same tool overrides core only (a repo override still needs a sandbox), which is the user's call: it rewrites the live `flake.nix` and keeps the originals in `$XDG_STATE_HOME/icedos-mcp/core-override/<hash of the config root>`, outside the config repo and its `.state` (rebuilds regenerate that). A `path:` url set by hand is saved as the original, and clearing with no saved override changes nothing
 - `vm_build`: builds a test VM from the sandbox config and returns a tool-agnostic launch command (`script`, `launch` with argv/env/cwd, `ssh` port and ephemeral key, `login` credentials, `disk_dir`, and next-step `hint` for configured desktop tools). Allocates secondary SSD disk space via `storage_pick`, injects VM-only credentials and autologin into `configs/.icedos-mcp-vm.toml` (skipped by `sandbox_diff`), and runs `icedos rebuild --build-vm`. `user` picks the login user (default: first normal user), `ssh` enables port forwarding on 127.0.0.1, `gl` enables Virgl GPU acceleration. Does not launch the VM
 - `vm_cleanup`: stops a test VM (kills its QEMU PID only after verifying cmdline and disk dir), deletes its disk directory and qcow2 from secondary storage, unlinks build GC roots, and removes `.icedos-mcp-vm.toml`. Idempotent
 
@@ -104,7 +105,7 @@ The config, module, query, repo explorer, state, input, `nix_eval`, `format_nix`
 - `gc_roots`: `nix-store --gc --print-roots` without `/proc`, `/run`, `/nix/var`, `/root`, profile, home-manager and `.cache/nix` roots, each with `kind` (`result`, `temp`, `direnv`, `other`), the closure size, and `removable` (only under home, `/tmp` or an `ai-dump` dir)
 - `nix_cleanup`: unlinks roots that `gc_roots` lists as removable, then runs `nix store delete` on targets no other root holds. `collect=true` runs `nix store gc` on the host store. It never deletes generations
 
-**Repo explorer** (follows the active root's `path:` overrides, sandbox overrides included)
+**Repo explorer** (follows the active root's `path:` overrides, sandbox overrides and core's `flake.nix` input included; `core` is a valid `repo`)
 - `explore_repo`: inspect a module repo (local override first, else a Nix-store fetch, then GitHub API)
 - `explore_local_repo`: inspect a local repo checkout
   Both evaluate each module's `meta` (sibling TOML defaults, nothing loaded) so `meta = { ... }`,

@@ -28,7 +28,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from . import build_hosts as remote
 from . import pkgs_host
 from . import config_files
-from . import leftovers
+from . import core_override, leftovers
 from . import sandbox as sandboxes
 from . import shell_run as shells
 from . import settings
@@ -488,10 +488,18 @@ async def list_repositories() -> str:
 
     Each row has the url, the files with an entry for it, overrideUrl, modules,
     fetch flags, patches and input-patches. `sandbox_override` shows an override
-    set through sandbox_override_repo.
+    set through sandbox_override_repo, core's included while it is set.
     """
     try:
-        return json.dumps(config_list_repositories(), indent=2)
+        sb = root_override()
+        if sb is not None:
+            core = core_override.status(sb, sandboxes.core_store(sb))
+        elif _live:
+            live = live_config_root()
+            core = core_override.status(live, core_override.live_store(live))
+        else:
+            core = None
+        return json.dumps(config_list_repositories(core), indent=2)
     except Exception as e:
         return _err("read_error", str(e))
 
@@ -980,26 +988,40 @@ async def sandbox_delete(name: str) -> str:
 @mcp.tool()
 @_sandboxable
 async def sandbox_override_repo(repo: str, path: str = "") -> str:
-    """Build an icedos repo from a local checkout inside a sandbox, without editing config files.
+    """Build an icedos repo, or core itself, from a local checkout.
 
-    Use it to test changes to a module repo (core excluded) in a sandbox build.
-    The server keeps the override in its own file inside the sandbox, which
-    sandbox_diff leaves out, so the user's config never gains an overrideUrl.
-    Only an `overrideUrl` set in the sandbox's config.toml takes precedence.
+    In a sandbox the override stays inside it (sandbox_diff hides it), so the user's
+    config never gains one; clearing core puts its flake.nix url and flake.lock back.
+    On a live server, only core can be overridden, and only when the user asks: it
+    rewrites the live flake.nix, so the next switch builds core from that checkout.
 
     Args:
-        repo: Full flake url (e.g. 'github:icedos/ai-tools') or the repo name
-              ('ai-tools') of a configured repository.
+        repo: Full flake url (e.g. 'github:icedos/ai-tools'), the repo name
+              ('ai-tools') of a configured repository, or 'core'.
         path: Local checkout holding the repo's flake.nix ('path:' prefix
               optional). Empty clears the override.
     """
     sandbox_root = root_override()
-    if sandbox_root is None:
+    if sandbox_root is not None:
+        try:
+            return json.dumps(sandboxes.set_override(sandbox_root, repo, path), indent=2)
+        except Exception as e:
+            return _err("sandbox", str(e))
+    if not _live:
         return _err("sandbox", "repo overrides only apply inside a sandbox; pass sandbox= or use sandbox mode")
+    if not core_override.is_core(repo):
+        return _err("sandbox", f"the live config can only override core; pass sandbox= to override {repo}")
     try:
-        return json.dumps(sandboxes.set_override(sandbox_root, repo, path), indent=2)
+        live = live_config_root()
+        store = core_override.live_store(live)
+        core = core_override.apply(live, repo, path, store)
+        # the same shape the sandbox branch returns, so callers need no second case
+        return json.dumps(
+            {"urls": [core["url"]], "overrides": core_override.overrides(live, store), "warnings": core["warnings"]},
+            indent=2,
+        )
     except Exception as e:
-        return _err("sandbox", str(e))
+        return _err("core_override", str(e))
 
 
 
@@ -1919,7 +1941,8 @@ async def explore_repo(url: str) -> str:
     use `list_repo_tree` to see what exists and `read_repo_file` to read it.
 
     Args:
-        url: Repository URL (e.g. 'github:icedos/apps').
+        url: Repository URL (e.g. 'github:icedos/apps'), or 'core' while the
+             config's core input points at a local checkout.
     """
     try:
         modules = await explore_github_repo(url)
@@ -1962,7 +1985,8 @@ async def read_repo_file(repo: str, path: str, offset: int = 0, limit: int = 0) 
     Args:
         repo: A local path ('/home/ice/Projects/icedos/apps' or 'path:...'), or a
               'github:owner/repo[/ref]' URL. GitHub URLs with a path: overrideUrl in
-              config.toml are served from the local checkout automatically.
+              config.toml are served from the local checkout automatically, and so
+              is 'core' while the config's flake.nix points it at a checkout.
         path: Repo-relative file path (e.g. 'modules/steam/scripts.nix').
         offset: 0-based first line to return (default 0 = from start).
         limit: Max lines to return (0 = all).
