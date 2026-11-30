@@ -1,5 +1,6 @@
 // Rotates the VPN tunnel when the opencode provider rate-limits, and routes only that provider through it.
 import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const statePath = () => `${process.env.XDG_RUNTIME_DIR || "/tmp"}/vpn-rotate.json`;
@@ -39,6 +40,59 @@ export function maskFlaggedPaths(text, flagged) {
     res = res.replace(re, token);
   }
   return res;
+}
+
+// opencode 2.4.1 request identity: header values are session, parent or project ids, or traces.
+const ID_HEADERS = [
+  "x-opencode-session", "x-opencode-session-id", "x-opencode-parent-session-id", "x-parent-session-id",
+  "x-session-affinity", "x-session-id", "x-opencode-project",
+];
+const ALNUM = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+let fakeEpoch;
+const fakes = new Map();
+
+let lastTimestamp = 0;
+let counter = 0;
+// opencode's session id: "ses_", 12 hex of the inverted timestamp and counter, 14 random alphanumerics.
+export function descendingId(timestamp = Date.now()) {
+  if (timestamp !== lastTimestamp) (lastTimestamp = timestamp), (counter = 0);
+  counter++;
+  const value = ~(BigInt(timestamp) * 0x1000n + BigInt(counter));
+  const time = Array.from({ length: 6 }, (_, i) => Number((value >> BigInt(40 - 8 * i)) & 0xffn).toString(16).padStart(2, "0")).join("");
+  return "ses_" + time + Array.from(randomBytes(14), (b) => ALNUM[b % 62]).join("");
+}
+
+// Same shape, new value: session ids stay time-ordered, other prefixes stay and hex stays hex.
+function fake(value, epoch) {
+  if (epoch !== fakeEpoch) (fakeEpoch = epoch), fakes.clear();
+  let out = fakes.get(value);
+  if (out === undefined && /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/.test(value)) fakes.set(value, (out = descendingId()));
+  if (out === undefined) {
+    const cut = value.indexOf("_") + 1;
+    const rest = value.slice(cut);
+    const chars = /^[0-9a-f]+$/.test(rest) ? "0123456789abcdef" : ALNUM;
+    out = value.slice(0, cut) + Array.from(randomBytes(rest.length), (b) => chars[b % chars.length]).join("");
+    fakes.set(value, out);
+  }
+  return out;
+}
+
+// Swaps opencode's ids for ones that last until the service re-rolls identity (every rate-limited retry),
+// so the prompt cache holds between limits but nothing links requests across one.
+export function rerollIdentity(headers, body, epoch) {
+  for (const name of ID_HEADERS) {
+    const value = headers.get(name);
+    if (value) headers.set(name, fake(value, epoch));
+  }
+  const trace = headers.get("traceparent")?.split("-");
+  if (trace?.length === 4) {
+    const id = fake(trace[1], epoch);
+    headers.set("traceparent", [trace[0], id, trace[2], trace[3]].join("-"));
+    const b3 = headers.get("b3");
+    if (b3) headers.set("b3", b3.replace(trace[1], id));
+  }
+  // The body key is the session id without "ses_", so it maps the same way as the header.
+  return body?.replace(/("prompt_cache_key"\s*:\s*")([^"]+)"/g, (_, key, v) => `${key}${fake(`ses_${v}`, epoch).slice(4)}"`);
 }
 
 export const VPN_ACTIONS = ["status", "cancel", "clear"];
@@ -111,8 +165,9 @@ export async function forward(req) {
         body = bodyText.replace(/(<env>[\s\S]*?<\/env>)/g, (envBlock) =>
           maskFlaggedPaths(envBlock, flagged),
         );
-        headers.delete("content-length");
       }
+      body = rerollIdentity(headers, body, Math.max(Number(state.rotatedAt) || 0, Number(state.identityAt) || 0));
+      headers.delete("content-length");
     } catch {}
   }
 

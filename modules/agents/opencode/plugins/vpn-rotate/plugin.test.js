@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import plugin, { abandoned, control, isFree, maskFlaggedPaths, nextModel, returnAfter, tunnelProxy, unwrapURL, wrapBaseURL } from "./index.js";
+import plugin, { abandoned, control, isFree, maskFlaggedPaths, descendingId, nextModel, rerollIdentity, returnAfter, tunnelProxy, unwrapURL, wrapBaseURL } from "./index.js";
 
 test("tunnelProxy only returns the proxy in tunnel mode", () => {
   assert.equal(tunnelProxy({ mode: "tunnel", proxy: "http://127.0.0.1:25345" }), "http://127.0.0.1:25345");
@@ -163,4 +163,43 @@ test("maskFlaggedPaths masks cwd equal to flagged path inside JSON.stringify bod
   assert.equal(masked.includes("/home/bob_proj"), true);
   const parsed = JSON.parse(masked);
   assert.equal(parsed.messages[0].content.includes("Working directory: /home/bob_proj"), true);
+});
+
+test("rerollIdentity keeps ids stable within an identity epoch and new across one", () => {
+  const ses = "ses_" + "ab".repeat(32);
+  const trace = "0af7651916cd43dd8448eb211c80319c";
+  const req = () =>
+    new Headers({
+      "x-opencode-session": ses, "x-session-affinity": ses, "x-session-id": ses,
+      "x-opencode-session-id": "ses_dd5fc0a91ffeSlKcHDnGHzurwg", "x-opencode-project": "9f86d081884c7d65",
+      traceparent: `00-${trace}-b7ad6b7169203331-01`, b3: `${trace}-b7ad6b7169203331-1`, "x-opencode-client": "cli",
+    });
+  const body = `{"model":"m","prompt_cache_key":"${ses.slice(4)}"}`;
+  const a = req();
+  const aBody = rerollIdentity(a, body, 1);
+  assert.notEqual(a.get("x-opencode-session"), ses);
+  assert.match(a.get("x-opencode-session"), /^ses_[0-9a-f]{64}$/);
+  assert.equal(a.get("x-session-affinity"), a.get("x-opencode-session"));
+  assert.equal(JSON.parse(aBody).prompt_cache_key, a.get("x-opencode-session").slice(4));
+  // A real session id gets a fresh time-ordered one, like opencode mints.
+  assert.match(a.get("x-opencode-session-id"), /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
+  assert.notEqual(a.get("x-opencode-session-id"), "ses_dd5fc0a91ffeSlKcHDnGHzurwg");
+  assert.equal(a.get("x-opencode-client"), "cli");
+  const newTrace = a.get("traceparent").split("-")[1];
+  assert.ok(newTrace !== trace && a.get("b3").startsWith(newTrace));
+  // Same epoch: same fakes, so the prompt cache still hits.
+  const b = req();
+  assert.equal(rerollIdentity(b, body, 1), aBody);
+  assert.equal(b.get("x-opencode-project"), a.get("x-opencode-project"));
+  // New epoch (a rate-limited retry): everything changes.
+  const c = req();
+  assert.notEqual(rerollIdentity(c, body, 2), aBody);
+  assert.notEqual(c.get("x-opencode-session"), a.get("x-opencode-session"));
+  assert.notEqual(c.get("x-opencode-project"), a.get("x-opencode-project"));
+});
+
+test("descendingId sorts newer ids first, like opencode", () => {
+  const older = descendingId(1000), newer = descendingId(2000), same = descendingId(2000);
+  assert.match(older, /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
+  assert.ok(newer < older && same < newer);
 });
