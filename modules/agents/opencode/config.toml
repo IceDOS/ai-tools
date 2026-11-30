@@ -140,7 +140,7 @@ options = {}
 # Used when the vpn-rotate module is enabled: retries the opencode provider through its tunnel and shows a status row.
 # Rotations per failing request; 0 means no limit (OpenCode itself stops after 10 retries).
 maxRetries = 0
-# Models tried in order when a rotation fails, e.g. ["opencode/minimax-m2.5-free"]; empty means every free opencode model.
+# Models tried in order when a rotation fails, e.g. ["opencode/minimax-m2.5-free"]; empty never switches models.
 fallbackModels = []
 # When to go back to the selected model: "prompt" (next prompt), "stay" (until you pick another model),
 # or a duration such as "90s", "15m" or "2h" (picking another model also ends it).

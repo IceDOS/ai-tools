@@ -218,7 +218,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   `$XDG_RUNTIME_DIR/vpn-rotate.json`), and pi-agent adds `PI_CODING_AGENT_DIR` to the daemon unit so its
   probe finds the cached catalog. `extensions.vpn-rotate.maxRetries` sets the retries per prompt for
   rate-limit hooks; 0, the default, means no limit. When every matching hook fails, the hook switches to the next of
-  `extensions.vpn-rotate.fallbackModels` (empty: the failing provider's free models), skipping models this prompt already
+  `extensions.vpn-rotate.fallbackModels` (empty: no switch, the error stands), skipping models this prompt already
   tried, and pi retries on it; `fallbackReturn` (`prompt`, `stay` or a duration) decides when it switches back, and only while
   the session is still on the fallback.
   `skills.codeReview` ships `skills/code-review` when pi-rlm is on, and `skills.opencodeFreeReview` adds
@@ -256,7 +256,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   `opencode` and retries at once on exit 0. While the state file says `tunnel`, its `model.request` hook points that
   provider's base URL at a loopback `Bun.serve` forwarder that fetches through the tunnel proxy, so other providers
   stay direct. When a rotation fails (not when cancelled), the retry hook moves the request to the next model in
-  `extensions.vpn-rotate.fallbackModels` (empty means every enabled zero-cost `opencode` model, big-pickle included), skipping models that
+  `extensions.vpn-rotate.fallbackModels` (empty means no switch), skipping models that
   failed during the same prompt. It calls `session.switchModel` so the input bar shows the fallback, and its
   `experimental.model.resolve` hook covers the retry that may start before the switch lands. `fallbackReturn` picks
   when the original selection (variant included) comes back: `prompt` (next prompt), `stay` (never) or a duration

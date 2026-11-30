@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import plugin, { abandoned, control, isFree, maskFlaggedPaths, descendingId, nextModel, rerollIdentity, returnAfter, tunnelProxy, unwrapURL, wrapBaseURL } from "./index.js";
+import plugin, { abandoned, control, maskFlaggedPaths, descendingId, nextModel, rerollIdentity, returnAfter, tunnelProxy, unwrapURL, wrapBaseURL } from "./index.js";
 
 test("tunnelProxy only returns the proxy in tunnel mode", () => {
   assert.equal(tunnelProxy({ mode: "tunnel", proxy: "http://127.0.0.1:25345" }), "http://127.0.0.1:25345");
@@ -53,16 +53,6 @@ async function load(options, stderr) {
       switchModel: async ({ model }) => void (selected = model),
     },
     command: { transform: async () => {} },
-    model: {
-      list: async () => ({
-        data: [
-          { id: "deepseek-free", providerID: "opencode", enabled: true },
-          { id: "paid", providerID: "opencode", enabled: true, cost: [{ input: 0.3, output: 1.2 }] },
-          { id: "big-pickle", providerID: "opencode", enabled: true, cost: [{ input: 0, output: 0 }] },
-          { id: "minimax-free", providerID: "opencode", enabled: true },
-        ],
-      }),
-    },
   });
   // One model request: resolve, then send; returns the model it went to.
   const request = async () => {
@@ -86,8 +76,10 @@ async function load(options, stderr) {
   };
 }
 
-test("failed rotation switches to the next free model and back on the next prompt", async () => {
-  const p = await load({}, "VPN rotation failed: all servers failed");
+const LIST = { fallbackModels: ["opencode/big-pickle", "minimax-free"] };
+
+test("failed rotation switches to the next listed model and back on the next prompt", async () => {
+  const p = await load(LIST, "VPN rotation failed: all servers failed");
   assert.deepEqual(await p.retry(), { retry: true, delay: 0 });
   assert.equal(p.selected().id, "big-pickle");
   assert.equal(await p.request(), "big-pickle");
@@ -98,8 +90,14 @@ test("failed rotation switches to the next free model and back on the next promp
   assert.deepEqual(p.selected(), { id: "deepseek-free", providerID: "opencode", variant: "max" });
 });
 
-test("a model the user picked is not switched back", async () => {
+test("an empty fallback list never switches models", async () => {
   const p = await load({}, "VPN rotation failed: all failed");
+  assert.equal(await p.retry(), undefined);
+  assert.equal(p.selected().id, "deepseek-free");
+});
+
+test("a model the user picked is not switched back", async () => {
+  const p = await load(LIST, "VPN rotation failed: all failed");
   await p.retry();
   p.pick("other");
   await p.prompt();
@@ -133,12 +131,6 @@ test("a duration keeps the fallback across prompts and switches back when it run
   assert.equal(p.selected().id, "x");
   await new Promise((r) => setTimeout(r, 1_100));
   assert.equal(p.selected().id, "deepseek-free");
-});
-
-test("isFree goes by price", () => {
-  assert.equal(isFree({ cost: [] }), true);
-  assert.equal(isFree({ cost: [{ input: 0, output: 0 }] }), true);
-  assert.equal(isFree({ cost: [{ input: 0, output: 0 }, { input: 0.5, output: 2 }] }), false);
 });
 
 test("maskFlaggedPaths masks paths deterministically with word boundaries", () => {

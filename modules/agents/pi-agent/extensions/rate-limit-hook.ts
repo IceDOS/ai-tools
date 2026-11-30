@@ -66,7 +66,6 @@ function returnAfter(value: string): number | undefined {
 
 // "provider/id" or a bare id of the failing provider; free by price when the list is empty.
 function candidates(list: string[], provider: string, available: ModelRef[]): ModelRef[] {
-  if (list.length === 0) return available.filter((m) => m.provider === provider && !m.cost?.input && !m.cost?.output);
   return list
     .map((ref) => {
       const at = ref.indexOf("/");

@@ -93,7 +93,7 @@ providers = ["opencode-free"]
 # Retries per prompt for rate-limit hooks; 0 means no limit.
 maxRetries = 0
 # Models tried in order once every rate-limit hook failed, e.g. ["opencode-free/minimax-m2.5-free"] or bare ids
-# of the failing provider; empty means that provider's free models.
+# of the failing provider; empty never switches models.
 fallbackModels = []
 # When to go back to the selected model: "prompt" (next prompt), "stay" (until you pick another model),
 # or a duration such as "90s", "15m" or "2h" (picking another model also ends it).

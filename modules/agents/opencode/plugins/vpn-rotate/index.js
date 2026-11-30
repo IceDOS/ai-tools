@@ -126,9 +126,6 @@ export function nextModel(list, current, tried) {
 }
 
 
-// Free by price, not by the "-free" suffix: Zen also serves free models like big-pickle.
-export const isFree = (m) => (m.cost ?? []).every((c) => !Number(c.input) && !Number(c.output));
-
 export const stripProvider = (id) => String(id).replace(/^opencode\//, "");
 
 function execFileText(file, args) {
@@ -234,15 +231,6 @@ export default {
     const returns = new Map();
     // sessionID -> models that failed during the current prompt.
     const tried = new Map();
-    const freeModels = async () => {
-      try {
-        return (await ctx.model.list()).data
-          .filter((m) => m.providerID === providerID && m.enabled && isFree(m))
-          .map((m) => m.id);
-      } catch {
-        return [];
-      }
-    };
 
     // sessionID -> model of the rotation running for that session's retry.
     const rotations = new Map();
@@ -287,7 +275,7 @@ export default {
         const seen = tried.get(sid) ?? new Set();
         seen.add(current);
         tried.set(sid, seen);
-        const next = nextModel(fallbackModels.length ? fallbackModels : await freeModels(), current, seen);
+        const next = nextModel(fallbackModels, current, seen);
         if (!next) return;
         const prev = returns.get(sid);
         clearTimeout(prev?.timer);

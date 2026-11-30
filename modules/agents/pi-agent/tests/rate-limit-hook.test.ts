@@ -276,7 +276,7 @@ test("other providers, other kinds and successes run nothing", async () => {
 });
 
 const model = (id: string, input = 0, provider = "opencode") => ({ provider, id, cost: { input, output: input } });
-function fallbackSetup(back = "prompt", models: string[] = []) {
+function fallbackSetup(back = "prompt", models: string[] = ["a", "b"]) {
   const live = { model: model("m") as ReturnType<typeof model> | undefined };
   const registry = [model("m"), model("paid", 3), model("a"), model("b"), model("x", 0, "other")];
   const switched: string[] = [];
@@ -297,7 +297,7 @@ function fallbackSetup(back = "prompt", models: string[] = []) {
   return { live, fctx, handlers, switched };
 }
 
-test("failed hooks fall back to the next free model of the provider and retry", async () => {
+test("failed hooks fall back to the next listed model and retry", async () => {
   const { isRetryableAssistantError } = await import(process.env.PI_AI_RETRY!);
   const { fctx, handlers, switched } = fallbackSetup();
   const result = await handlers.messageEnd({ message: failed("FreeUsageLimitError: free usage exceeded") }, fctx);
@@ -327,6 +327,12 @@ test("fallback with back=stay keeps the fallback model", async () => {
   await handlers.messageEnd({ message: failed("429") }, fctx);
   await handlers.input();
   assert.deepEqual(switched, ["opencode/a"]);
+});
+
+test("an empty fallback list never switches models", async () => {
+  const { fctx, handlers, switched } = fallbackSetup("prompt", []);
+  assert.equal(await handlers.messageEnd({ message: failed("429") }, fctx), undefined);
+  assert.deepEqual(switched, []);
 });
 
 test("an explicit fallback list keeps its order, takes provider/id or bare ids, and skips unknown models", () => {
@@ -400,7 +406,7 @@ test("aborted, extension-built and unrelated compaction failures do nothing", as
 test("a failed compaction retry falls back to another model", async () => {
   const switched: string[] = [];
   const { calls, cctx, handlers, failedEvent } = compactSetup({
-    models: [],
+    models: ["a"],
     back: "prompt",
     switchModel: async (m) => { switched.push(m.id); return true; },
   }, async () => false);
