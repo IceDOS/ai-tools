@@ -61,6 +61,7 @@ class FakeCredentials:
     def __init__(self, key=KEY):
         self.key = key
         self.cert_calls = 0
+        self.signed_out = False
 
     def wg_private_key(self):
         return self.key
@@ -704,6 +705,17 @@ def test_rotate_without_wireguard_key_fails(tmp_path):
     assert tunnel.starts == []
 
 
+def test_rotate_signed_out_reports_signin_in_runtime_state(tmp_path):
+    creds = FakeCredentials(key=None)
+    creds.signed_out = True
+    rotator, state, tunnel, _ = make_rotator(tmp_path, credentials=creds)
+    res = rotator.rotate({"errorKind": "rate_limit"})
+    assert res["reason"] == service.SIGNIN_HINT
+    state.save()
+    assert json.loads(state.runtime_file.read_text())["signedOut"] is True
+    assert tunnel.starts == []
+
+
 def test_rotate_without_server_list_fails(tmp_path):
     rotator, state, tunnel, _ = make_rotator(tmp_path, serverlist=tmp_path / "missing.json")
     assert rotator.rotate({"errorKind": "rate_limit"})["reason"] == "server list unavailable"
@@ -1148,6 +1160,20 @@ def test_credentials_reports_missing_session_without_raising(tmp_path):
     creds = service.ProtonCredentials(session_factory=boom)
     assert creds.wg_private_key() is None
     assert creds.ensure_certificate() is False
+
+
+def test_credentials_warns_once_when_signed_out_and_reloads_session():
+    logs = []
+    signed_out = types.SimpleNamespace(vpn_account=None)
+    sessions = [signed_out, signed_out, FakeSession()]
+    creds = service.ProtonCredentials(session_factory=lambda: sessions.pop(0), log=logs.append)
+    assert creds.wg_private_key() is None
+    assert creds.ensure_certificate() is False
+    assert creds.signed_out is True
+    assert logs == [service.SIGNIN_HINT]
+    # Each signed-out session is dropped, so the call after `protonvpn signin` loads the new one.
+    assert creds.wg_private_key() == KEY
+    assert creds.signed_out is False
 
 
 # Helpers and client output

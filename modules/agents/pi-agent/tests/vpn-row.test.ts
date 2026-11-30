@@ -88,6 +88,9 @@ function testFlaggedHostIp() {
   withState({ at: Date.now(), mode: "direct", hostIpFlaggedUntil: now + 3600, allRateLimited: true, refreshIn: 42 }, () => {
     assert.strictEqual(rowText(), "vpn all rate-limited (refresh in 42s)");
   });
+  withState({ at: 1, mode: "direct", hostIpFlaggedUntil: now + 3600, signedOut: true }, () => {
+    assert.strictEqual(rowText(), "vpn signed out (run protonvpn signin)");
+  });
 }
 
 function runAll() {

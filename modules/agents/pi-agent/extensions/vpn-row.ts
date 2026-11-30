@@ -23,6 +23,7 @@ export function rowText(): string | undefined {
   }
   if (!s || typeof s !== "object") return undefined;
   if (s.rotating) return `vpn rotating${s.model ? ` for ${s.model}` : ""}…`;
+  if (s.signedOut) return "vpn signed out (run protonvpn signin)";
   // refreshIn counts from the file's write time (ms); once it runs out the row shows the live mode again.
   const left = Math.ceil((s.refreshIn ?? 0) - (Date.now() / 1000 - (s.at ?? 0) / 1000));
   if (s.allRateLimited && left > 0) return `vpn all rate-limited${s.model ? ` for ${s.model}` : ""} (refresh in ${left}s)`;
@@ -34,9 +35,19 @@ export function rowText(): string | undefined {
   return hostIpFlagged(s) ? "vpn direct (host ip flagged)" : "vpn direct";
 }
 
+// Warns once per sign-out, since every failed retry would otherwise repeat it.
+let warnedSignedOut = false;
+
 function refresh(ctx: any) {
   try {
-    if (ctx.hasUI) ctx.ui.setStatus("vpn", rowText());
+    if (!ctx.hasUI) return;
+    const text = rowText();
+    ctx.ui.setStatus("vpn", text);
+    const signedOut = text?.startsWith("vpn signed out") ?? false;
+    if (signedOut && !warnedSignedOut) {
+      ctx.ui.notify("VPN rotation needs Proton sign-in: run `protonvpn signin`", "warning");
+    }
+    warnedSignedOut = signedOut;
   } catch {}
 }
 

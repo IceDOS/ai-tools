@@ -188,6 +188,7 @@ test("composeVpnRow mirrors pi's vpn row", () => {
   );
   assert.equal(composeVpnRow({ mode: "direct", hostIpFlaggedUntil: 100 }, 50), "vpn direct (host ip flagged)");
   assert.equal(composeVpnRow({ mode: "direct", hostIpFlaggedUntil: 100 }, 150), "vpn direct");
+  assert.equal(composeVpnRow({ mode: "direct", signedOut: true }, 0), "vpn signed out (run protonvpn signin)");
 });
 
 test("parseChildLog: identifies running, ended, and dead pid child logs", () => {

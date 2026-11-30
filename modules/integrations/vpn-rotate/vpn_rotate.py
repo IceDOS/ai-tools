@@ -118,6 +118,8 @@ def print_status(resp):
         print(f"VPN Status: Direct (host network){ip_str}")
     else:
         print("VPN Status: Disconnected")
+    if resp.get("signedOut"):
+        print("Warning: Proton VPN CLI is signed out; run `protonvpn signin` to allow rotation.")
     if resp.get("allRateLimited"):
         refresh_in = resp.get("refreshIn", 0)
         print(f"Warning: All candidate countries are rate-limited. Next refresh in {refresh_in}s.")

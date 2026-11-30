@@ -170,6 +170,7 @@ export function composeTitle(
 export function composeVpnRow(s: any, nowSec: number): string | undefined {
   if (!s || typeof s !== "object") return undefined;
   if (s.rotating) return `vpn rotating${s.model ? ` for ${s.model}` : ""}…`;
+  if (s.signedOut) return "vpn signed out (run protonvpn signin)";
   // refreshIn counts from the file's write time (ms); once it runs out the row shows the live mode again.
   const left = Math.ceil((s.refreshIn ?? 0) - (nowSec - (s.at ?? 0) / 1000));
   if (s.allRateLimited && left > 0) return `vpn all rate-limited${s.model ? ` for ${s.model}` : ""} (refresh in ${left}s)`;

@@ -41,6 +41,7 @@ ALL_FAILED_RETRY_S = 180
 LOG_LINES = 200
 CERT_REFRESH_BELOW_S = 6 * HOUR_S
 CERT_RETRY_S = 600
+SIGNIN_HINT = "Proton VPN CLI is signed out; run `protonvpn signin`"
 SERVERLIST_RETRY_S = 600
 SERVERLIST_TTL_S = 3 * HOUR_S
 DEFAULT_PROXY_PORT = 25345
@@ -254,6 +255,10 @@ def base_country(server):
     return "".join(c for c in code if c.isalpha())
 
 
+class SignedOut(Exception):
+    pass
+
+
 class ProtonSession:
     """The signed-in Proton CLI session; the only place that imports proton.vpn."""
 
@@ -274,6 +279,10 @@ class ProtonSession:
         from proton.vpn.core.session_holder import ClientTypeMetadata, SessionHolder
         self._session = SessionHolder(ClientTypeMetadata(type="cli")).session
         return self._session
+
+    def reset(self):
+        # The next get() reloads from the keyring, so a later `protonvpn signin` is picked up.
+        self._session = None
 
     def fetch_certificate(self):
         # Reached from tick/rotate worker threads only, so a private loop is safe here.
@@ -432,13 +441,24 @@ class ProtonCredentials:
         self.now = now_fn
         self.retry_s = retry_s
         self._last_attempt = 0
+        self.signed_out = False
 
     def _pubkey_credentials(self):
-        return self.session.get().vpn_account.vpn_credentials.pubkey_credentials
+        account = self.session.get().vpn_account
+        if account is None:
+            self.session.reset()
+            if not self.signed_out:
+                self.log(SIGNIN_HINT)
+            self.signed_out = True
+            raise SignedOut()
+        self.signed_out = False
+        return account.vpn_credentials.pubkey_credentials
 
     def wg_private_key(self):
         try:
             return self._pubkey_credentials().wg_private_key or None
+        except SignedOut:
+            return None
         except Exception as err:
             self.log(f"proton session unavailable: {type(err).__name__}")
             return None
@@ -446,6 +466,8 @@ class ProtonCredentials:
     def ensure_certificate(self):
         try:
             remaining = float(self._pubkey_credentials().certificate_validity_remaining or 0)
+        except SignedOut:
+            return False
         except Exception as err:
             self.log(f"proton certificate check failed: {type(err).__name__}")
             return False
@@ -707,6 +729,7 @@ class VpnState:
         self.mode = "direct"
         self.proxy = None
         self.host_ip_flagged_until = None
+        self.signed_out = False
         self.seen_paths = []
         self.flagged_paths = {}
         self.path_secret = None
@@ -817,6 +840,7 @@ class VpnState:
                 "rateLimitedCountries": r_countries,
                 "rateLimitedCountriesCount": len(r_countries),
                 "rotating": self.is_rotating,
+                "signedOut": self.signed_out,
                 "rotatedAt": self.last_rotation_time,
                 "identityAt": self.identity_at,
                 "seenPaths": self.seen_paths,
@@ -1260,6 +1284,7 @@ class VpnRotator:
 
         # Refresh the certificate up front so a long tunnel does not start with one about to expire.
         self.credentials.ensure_certificate()
+        self.state.signed_out = self.credentials.signed_out
 
         while True:
             if self.cancel_event.is_set():
@@ -1287,6 +1312,9 @@ class VpnRotator:
 
             if private_key is None:
                 private_key = self.credentials.wg_private_key()
+                self.state.signed_out = self.credentials.signed_out
+                if self.state.signed_out:
+                    return {"ok": False, "reason": SIGNIN_HINT}
                 if not private_key:
                     self.log("no wireguard key from the proton session")
                     return {"ok": False, "reason": "no wireguard key"}
@@ -1479,6 +1507,7 @@ class VpnService:
             "refreshIn": s.min_refresh_in,
             "rateLimitedCountries": s.get_rate_limited_countries_list(),
             "rotating": s.is_rotating,
+            "signedOut": s.signed_out,
             "flaggedPaths": s.flagged_paths,
             "seenPaths": list(s.seen_paths),
         }
