@@ -1,16 +1,25 @@
-"""Module discovery: fetch metadata from online repos (GitHub API) or local checkouts."""
+"""Module discovery: evaluated module metadata from local checkouts or fetched repos.
+
+Dependencies come from evaluating each module's `meta` with the same base
+arguments core passes it (`config`, `cfg`, `icedosLib`, `lib`), so `meta = { ... }`,
+`lib.optionals cfg...` and `loaded: ...` forms all collapse to a plain list.
+Text scraping is only a fallback for when Nix cannot run.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import httpx
 import tomllib
 
-from . import config_files
+from . import cli, config_files
 
 logger = logging.getLogger("icedos-mcp.modules")
 
@@ -26,8 +35,28 @@ def _parse_github_url(url: str) -> tuple[str, str, str | None]:
     return parts[0], parts[1], parts[2] if len(parts) > 2 else None
 
 
+def _defaults_from_text(content: str, name: str) -> dict[str, Any]:
+    """`icedos` defaults for module `name` from a config.toml text (whole root when unlisted)."""
+    try:
+        icedos = tomllib.loads(content).get("icedos", {})
+    except Exception:
+        return {}
+    # The module's own table under any category (applications, gaming, ...).
+    for table in icedos.values():
+        if isinstance(table, dict) and isinstance(table.get(name), dict):
+            return table[name]
+    return icedos
+
+
+def _defaults_from_file(path: Path, name: str) -> dict[str, Any]:
+    try:
+        return _defaults_from_text(path.read_text(), name)
+    except Exception:
+        return {}
+
+
 def _parse_meta_from_icedos_nix(content: str) -> dict[str, Any]:
-    """Extract meta.* fields from an icedos.nix file using regex."""
+    """Best-effort meta.* fields from icedos.nix text (fallback when Nix cannot run)."""
     result: dict[str, Any] = {}
 
     m = re.search(r'meta\.name\s*=\s*"([^"]*)"', content)
@@ -84,6 +113,146 @@ def _extract_dependency_list(content: str, field: str) -> list[dict[str, Any]]:
     return deps
 
 
+# Evaluated metadata: one `nix eval` for a whole repo. `@FLAKE@` is the flake that
+# supplies core and nixpkgs (the repo's sibling core, or the generated .state flake);
+# `@CORE@` is set when core comes from that path instead of the flake's icedos-core input.
+_EVAL_EXPR = """\
+let
+  inherit (builtins) fromJSON isFunction;
+  files = fromJSON @FILES@;
+  flake = builtins.getFlake ("path:" + @FLAKE@);
+  core = if @CORE@ != "" then @CORE@ else toString flake.inputs.icedos-core;
+  pkgs = import flake.inputs.nixpkgs { system = builtins.currentSystem; };
+  inherit (pkgs) lib;
+  icedosLib = import (core + "/lib") {
+    inherit lib pkgs;
+    config = { };
+    enableLogging = false;
+    self = core;
+    inputs = flake.inputs;
+  };
+  # Older cores have no per-module cfg yet; then `cfg` is empty, not a hard error.
+  hasModuleConfig = builtins.pathExists (core + "/lib/config/module-config.nix");
+  moduleConfig = import (core + "/lib/config/module-config.nix");
+  # Unconfigured repo: no module is loaded, so `loaded:`-gated deps stay off.
+  loaded = { };
+  deps = d: map (e: { url = e.url or null; modules = e.modules or [ ]; }) (if isFunction d then d loaded else d);
+  metaOf = m: if isFunction m then m loaded else m;
+  one = file:
+    let
+      cfg = if hasModuleConfig then moduleConfig { config = { }; inherit lib; file = file; } else { };
+      mod = import file { config = { }; inherit lib icedosLib cfg; inputs = flake.inputs; pkgs = pkgs; };
+      meta = metaOf mod.meta;
+      name = meta.name or null;
+      description = meta.description or null;
+    in {
+      ok = true;
+      name = if builtins.isString name then name else null;
+      description = if builtins.isString description then description else null;
+      dependencies = deps (meta.dependencies or [ ]);
+      optionalDependencies = deps (meta.optionalDependencies or [ ]);
+      conditional = isFunction (meta.dependencies or [ ]) || isFunction (meta.optionalDependencies or [ ]);
+    };
+  safe = file: let r = builtins.tryEval (one file); in if r.success then r.value else { ok = false; };
+in
+map safe files
+"""
+
+# A core checkout has both; module repos only have flake.nix/modules.
+_CORE_MARKERS = ("lib/repl-context.nix", "lib/icedos.nix")
+
+EVAL_MODE = "defaults, unconfigured"
+TEXT_MODE = "text-fallback"
+
+
+def _looks_like_core(path: Path) -> bool:
+    return all((path / marker).is_file() for marker in _CORE_MARKERS)
+
+
+def _config_root() -> Path | None:
+    try:
+        from .config import find_config_root
+
+        return find_config_root()
+    except Exception:
+        return None
+
+
+def _find_core_root(anchor: Path) -> Path | None:
+    """A core checkout to evaluate against: the repo itself, a sibling `core`, or
+    the `core` next to a sibling/config-root config (the dev workspace layout)."""
+    candidates = [anchor, anchor.parent / "core"]
+    for root in (_config_root(), anchor.parent / "config"):
+        if root is not None:
+            candidates.append(root.parent / "core")
+    for candidate in candidates:
+        if _looks_like_core(candidate):
+            return candidate
+    return None
+
+
+def _state_flake() -> Path | None:
+    """The generated `.state` flake, whose `icedos-core` input is the core in use.
+
+    Same source `nix_eval` uses (cli._nix_eval_prelude), so an install without a
+    core checkout still evaluates against the core its config was built from.
+    """
+    root = _config_root()
+    if root is None:
+        return None
+    state = root / ".state"
+    return state if (state / "flake.nix").is_file() else None
+
+
+def _eval_module_meta(files: list[Path], anchor: Path) -> dict[str, dict[str, Any]]:
+    """Evaluate `meta` for each module file with base args; keyed by file path.
+
+    Raises when no core can be found or the eval itself fails, so callers can
+    fall back to text scraping with an honest label.
+    """
+    core = _find_core_root(anchor)
+    state = None if core is not None else _state_flake()
+    if core is None and state is None:
+        raise RuntimeError("no core checkout or generated .state flake found")
+    expr = (
+        _EVAL_EXPR.replace("@FILES@", cli._nix_string(json.dumps([str(f) for f in files])))
+        .replace("@FLAKE@", cli._nix_string(str(core or state)))
+        .replace("@CORE@", cli._nix_string(str(core) if core else ""))
+    )
+    proc = subprocess.run(
+        ["nix", "eval", "--impure", "--json", "--expr", expr],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=cli._nix_env(),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout).strip()[-500:])
+    evaluated = json.loads(proc.stdout)
+    return {
+        str(path): entry
+        for path, entry in zip(files, evaluated)
+        if isinstance(entry, dict)
+    }
+
+
+def _clean_deps(raw: Any) -> list[dict[str, Any]]:
+    """Keep the schema the text parser produced: {url?, modules:[...]}."""
+    deps: list[dict[str, Any]] = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        dep: dict[str, Any] = {}
+        if isinstance(entry.get("url"), str):
+            dep["url"] = entry["url"]
+        modules = entry.get("modules")
+        if isinstance(modules, list):
+            dep["modules"] = [m for m in modules if isinstance(m, str)]
+        if dep:
+            deps.append(dep)
+    return deps
+
+
 async def _fetch_raw_file(
     client: httpx.AsyncClient, owner: str, repo: str, branch: str, path: str
 ) -> str | None:
@@ -123,21 +292,104 @@ def _resolve_override_path(url: str) -> str | None:
         return None
 
 
-async def explore_github_repo(url: str) -> list[dict[str, Any]]:
-    """Explore an IceDOS module repo on GitHub.
+_SKIP_DIRS = {".git", "__pycache__"}
 
-    Checks config.toml for a local path: override first. If found, reads
-    the local checkout. Otherwise fetches from GitHub API.
+
+def _module_files(root: Path) -> list[Path]:
+    """Every `icedos.nix` under `modules/`, matching core's recursive scanModules."""
+    modules_dir = root / "modules"
+    if not modules_dir.is_dir():
+        return []
+    return sorted(
+        path
+        for path in modules_dir.rglob("icedos.nix")
+        if not _SKIP_DIRS & set(path.relative_to(root).parts)
+    )
+
+
+def _scan_repo(root: Path, repo_label: str) -> list[dict[str, Any]]:
+    """One entry per module dir plus the repo-root module, deps from evaluation."""
+    entries: list[tuple[str, str, Path, Path | None]] = []
+    for icedos_nix in _module_files(root):
+        config_toml = icedos_nix.parent / "config.toml"
+        entries.append(
+            (
+                str(icedos_nix.parent.relative_to(root)),
+                icedos_nix.parent.name,
+                icedos_nix,
+                config_toml if config_toml.exists() else None,
+            )
+        )
+    root_nix = root / "icedos.nix"
+    if root_nix.exists():
+        entries.insert(0, ("_root", root.name, root_nix, None))
+
+    evaluated: dict[str, dict[str, Any]] = {}
+    if entries:
+        try:
+            evaluated = _eval_module_meta([nix for _, _, nix, _ in entries], root)
+        except Exception as e:
+            logger.warning("Falling back to text meta for %s: %s", repo_label, e)
+
+    modules: list[dict[str, Any]] = []
+    for dir_path, name, icedos_nix, config_toml in entries:
+        module_info: dict[str, Any] = {
+            "repo": repo_label,
+            "dir": dir_path,
+            "name": name,
+            "description": "",
+            "dependencies": [],
+            "optionalDependencies": [],
+            "defaults": {},
+            "conditional": False,
+        }
+        result = evaluated.get(str(icedos_nix))
+        if result and result.get("ok"):
+            module_info["evalMode"] = EVAL_MODE
+            module_info["name"] = result.get("name") or name
+            module_info["description"] = result.get("description") or ""
+            module_info["dependencies"] = _clean_deps(result.get("dependencies"))
+            module_info["optionalDependencies"] = _clean_deps(result.get("optionalDependencies"))
+            module_info["conditional"] = bool(result.get("conditional"))
+        else:
+            module_info["evalMode"] = TEXT_MODE
+            try:
+                module_info.update(_parse_meta_from_icedos_nix(icedos_nix.read_text()))
+            except Exception:
+                pass
+        # After meta: the TOML table is keyed by meta.name (mcp/icedos -> mcp-server).
+        if config_toml is not None:
+            module_info["defaults"] = _defaults_from_file(config_toml, module_info["name"])
+
+        modules.append(module_info)
+
+    return modules
+
+
+async def explore_github_repo(url: str) -> list[dict[str, Any]]:
+    """Explore an IceDOS module repo (local override, fetched tree, or GitHub API).
+
+    A `path:` override wins; otherwise the tree is fetched into the Nix store so
+    `meta` can be evaluated like a local checkout. Only when that fails does it
+    fall back to the GitHub API and text scraping.
     """
     # Overrides differ per sandbox, so check them before the GitHub cache.
     local_path = _resolve_override_path(url)
     if local_path:
-        return explore_local_repo(local_path)
+        return await asyncio.to_thread(explore_local_repo, local_path)
     if url in _repo_cache:
         return _repo_cache[url]
 
     owner, repo, ref = _parse_github_url(url)
     branch = ref or "main"
+
+    fetched = await asyncio.to_thread(_fetch_repo_tree, owner, repo, branch)
+    if fetched:
+        modules = await asyncio.to_thread(_scan_repo, Path(fetched), url)
+        if modules:
+            _repo_cache[url] = modules
+            return modules
+
     api_base = f"https://api.github.com/repos/{owner}/{repo}"
 
     async with httpx.AsyncClient(timeout=30) as client:
@@ -172,6 +424,8 @@ async def explore_github_repo(url: str) -> list[dict[str, Any]]:
                 "dependencies": [],
                 "optionalDependencies": [],
                 "defaults": {},
+                "conditional": False,
+                "evalMode": TEXT_MODE,
             }
 
             prefix = f"modules/{dir_path}" if dir_path != "_root" else ""
@@ -183,14 +437,7 @@ async def explore_github_repo(url: str) -> list[dict[str, Any]]:
                         f"{prefix}/config.toml" if prefix else "config.toml",
                     )
                     if raw:
-                        parsed = tomllib.loads(raw)
-                        icedos_data = parsed.get("icedos", {})
-                        for cat in ("applications", "ai-tools", "hardware", "desktop", "tweaks", "providers"):
-                            if module_info["name"] in icedos_data.get(cat, {}):
-                                module_info["defaults"] = icedos_data[cat][module_info["name"]]
-                                break
-                        else:
-                            module_info["defaults"] = icedos_data
+                        module_info["defaults"] = _defaults_from_text(raw, module_info["name"])
                 except Exception:
                     pass
 
@@ -209,6 +456,29 @@ async def explore_github_repo(url: str) -> list[dict[str, Any]]:
 
     _repo_cache[url] = modules
     return modules
+
+
+def _fetch_repo_tree(owner: str, repo: str, branch: str) -> str | None:
+    """Fetch a GitHub repo into the Nix store; None when Nix or the network fails."""
+    expr = (
+        '(builtins.fetchTree { type = "github"; owner = %s; repo = %s; ref = %s; }).outPath'
+        % (cli._nix_string(owner), cli._nix_string(repo), cli._nix_string(branch))
+    )
+    try:
+        proc = subprocess.run(
+            ["nix", "eval", "--impure", "--raw", "--expr", expr],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=cli._nix_env(),
+        )
+    except Exception as e:
+        logger.warning("Could not fetch %s/%s via nix: %s", owner, repo, e)
+        return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        logger.warning("Could not fetch %s/%s via nix: %s", owner, repo, proc.stderr.strip()[-300:])
+        return None
+    return proc.stdout.strip()
 
 
 async def _explore_github_raw_fallback(
@@ -235,20 +505,11 @@ async def _explore_github_raw_fallback(
         module_info: dict[str, Any] = {
             "repo": url, "dir": f"modules/{name}", "name": name,
             "description": "", "dependencies": [], "optionalDependencies": [], "defaults": {},
+            "conditional": False, "evalMode": TEXT_MODE,
         }
 
         if config_raw:
-            try:
-                parsed = tomllib.loads(config_raw)
-                icedos_data = parsed.get("icedos", {})
-                for cat in ("applications", "ai-tools", "hardware", "desktop", "tweaks", "providers"):
-                    if name in icedos_data.get(cat, {}):
-                        module_info["defaults"] = icedos_data[cat][name]
-                        break
-                else:
-                    module_info["defaults"] = icedos_data
-            except Exception:
-                pass
+            module_info["defaults"] = _defaults_from_text(config_raw, name)
 
         if icedos_raw:
             module_info.update(_parse_meta_from_icedos_nix(icedos_raw))
@@ -261,65 +522,15 @@ async def _explore_github_raw_fallback(
 
 
 def explore_local_repo(repo_path: str) -> list[dict[str, Any]]:
-    """Explore a local IceDOS module repo checkout."""
+    """Explore a local IceDOS module repo checkout — metadata only.
+
+    Dependencies are evaluated (`defaults, unconfigured`: sibling TOML defaults,
+    nothing loaded) rather than scraped; `evalMode` says which path was taken.
+    """
     root = Path(repo_path)
     if not root.exists():
         raise FileNotFoundError(f"Local repo path not found: {repo_path}")
-
-    modules: list[dict[str, Any]] = []
-    modules_dir = root / "modules"
-
-    if modules_dir.exists() and modules_dir.is_dir():
-        for module_dir in sorted(modules_dir.iterdir()):
-            if not module_dir.is_dir():
-                continue
-
-            icedos_nix = module_dir / "icedos.nix"
-            config_toml = module_dir / "config.toml"
-
-            if not icedos_nix.exists() and not config_toml.exists():
-                continue
-
-            module_info: dict[str, Any] = {
-                "repo": f"path:{root}", "dir": f"modules/{module_dir.name}",
-                "name": module_dir.name, "description": "",
-                "dependencies": [], "optionalDependencies": [], "defaults": {},
-            }
-
-            if config_toml.exists():
-                try:
-                    parsed = tomllib.loads(config_toml.read_text())
-                    icedos_data = parsed.get("icedos", {})
-                    for cat in ("applications", "ai-tools", "hardware", "desktop", "tweaks", "providers"):
-                        if module_dir.name in icedos_data.get(cat, {}):
-                            module_info["defaults"] = icedos_data[cat][module_dir.name]
-                            break
-                    else:
-                        module_info["defaults"] = icedos_data
-                except Exception:
-                    pass
-
-            if icedos_nix.exists():
-                try:
-                    module_info.update(_parse_meta_from_icedos_nix(icedos_nix.read_text()))
-                except Exception:
-                    pass
-
-            modules.append(module_info)
-
-    root_icedos = root / "icedos.nix"
-    if root_icedos.exists():
-        module_info = {
-            "repo": f"path:{root}", "dir": "_root", "name": root.name,
-            "description": "", "dependencies": [], "optionalDependencies": [], "defaults": {},
-        }
-        try:
-            module_info.update(_parse_meta_from_icedos_nix(root_icedos.read_text()))
-        except Exception:
-            pass
-        modules.insert(0, module_info)
-
-    return modules
+    return _scan_repo(root, f"path:{root}")
 
 
 # --- Raw file access — actual source, not just metadata ---

@@ -105,8 +105,11 @@ The config, module, query, repo explorer, state, input, `nix_eval`, `format_nix`
 - `nix_cleanup`: unlinks roots that `gc_roots` lists as removable, then runs `nix store delete` on targets no other root holds. `collect=true` runs `nix store gc` on the host store. It never deletes generations
 
 **Repo explorer** (follows the active root's `path:` overrides, sandbox overrides included)
-- `explore_repo`: inspect a module repo (local override first, else GitHub API)
+- `explore_repo`: inspect a module repo (local override first, else a Nix-store fetch, then GitHub API)
 - `explore_local_repo`: inspect a local repo checkout
+  Both evaluate each module's `meta` (sibling TOML defaults, nothing loaded) so `meta = { ... }`,
+  `lib.optionals cfg…` and `loaded:`-gated deps resolve to real lists; per-entry `evalMode` says
+  `defaults, unconfigured` or `text-fallback`
 - `list_repo_tree`: every file path in a repo, local or online
 - `read_repo_file`: raw source of one repo file; `offset`/`limit` for a line slice
 

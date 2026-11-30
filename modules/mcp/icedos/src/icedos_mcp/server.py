@@ -1910,12 +1910,13 @@ async def nix_cleanup(links: list[str] | None = None, delete: bool = True, colle
 @mcp.tool()
 @_sandboxable
 async def explore_repo(url: str) -> str:
-    """Explore an IceDOS module repo — METADATA ONLY (checks local override, then GitHub).
+    """Explore an IceDOS module repo — METADATA ONLY (local override, fetched tree, GitHub).
 
-    Returns per-module meta.name/description/dependencies (regex-scraped from icedos.nix)
-    and config.toml default values. It does NOT return source: for actual file contents
-    (scripts.nix, options.nix, packages.nix, ...) use `list_repo_tree` to see what exists
-    and `read_repo_file` to read it.
+    Dependencies are evaluated from module `meta` with TOML defaults and nothing
+    loaded (`evalMode` says so), not scraped from text. Only when Nix cannot run
+    does it fall back to text (`evalMode: "text-fallback"`). It does NOT return
+    source: for actual file contents (scripts.nix, options.nix, packages.nix, ...)
+    use `list_repo_tree` to see what exists and `read_repo_file` to read it.
 
     Args:
         url: Repository URL (e.g. 'github:icedos/apps').
@@ -1933,14 +1934,15 @@ async def explore_repo(url: str) -> str:
 async def explore_local_repo(path: str) -> str:
     """Explore a local IceDOS module repo checkout — METADATA ONLY.
 
-    Scans modules/*/icedos.nix for meta and reads config.toml defaults. It does NOT
-    return source: for actual file contents use `list_repo_tree` + `read_repo_file`.
+    Scans every modules/**/icedos.nix, evaluates each module's meta (TOML defaults,
+    nothing loaded) and reads config.toml defaults. It does NOT return source: for
+    actual file contents use `list_repo_tree` + `read_repo_file`.
 
     Args:
         path: Absolute path to the local repo checkout.
     """
     try:
-        modules = _explore_local_repo(path)
+        modules = await asyncio.to_thread(_explore_local_repo, path)
         if not modules:
             return f"No modules found in {path}."
         return json.dumps(modules, indent=2)
