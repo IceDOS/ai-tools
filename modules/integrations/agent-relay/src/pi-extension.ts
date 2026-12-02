@@ -36,10 +36,15 @@ export default function (
   let backoffMs = probeMs;
   let probeTimer: any;
 
+  // relay abc12 · g team,g1f9 · 2 peers: past two groups the rest are a count.
   const status = () => {
     if (!relay || !lastCtx?.hasUI) return;
-    const n = relay.members(selfId).length;
-    lastCtx.ui.setStatus("relay", `relay ${selfId}${n > 1 ? ` · ${n - 1} peer${n > 2 ? "s" : ""}` : ""}`);
+    const ids = relay.groupsOf(selfId);
+    const shown = ids.map((gid) => relay.group(gid)?.name ?? gid);
+    const label = shown.length > 2 ? `${shown[0]}+${shown.length - 1}` : shown.join(",");
+    const peers = relay.members(selfId).filter((s) => s.id !== selfId).length;
+    const parts = [`relay ${selfId}`, ...(label ? [`g ${label}`] : []), ...(peers > 0 ? [`${peers} peer${peers === 1 ? "" : "s"}`] : [])];
+    lastCtx.ui.setStatus("relay", parts.join(" · "));
   };
 
   const call = (name: string, args: Record<string, unknown>) => {
@@ -154,14 +159,28 @@ export default function (
     });
   }
 
+  // `/relay group ...` speaks through relay_group so the CLI and the tools share one implementation.
+  const groupArgs = (rest: string[]): Record<string, unknown> => {
+    const [action = "list", a, b] = rest;
+    if (action === "create") return { action, name: a };
+    if (action === "rename") return { action, group: a, name: b };
+    if (action === "add") return { action, group: a, agent: b };
+    return { action, group: a };
+  };
+
   pi.registerCommand("relay", {
-    description: "agent-relay: show ID and peers, `/relay link <id>`, `/relay unlink`",
+    description: "agent-relay: show ID and peers, `/relay link <id> [group]`, `/relay unlink`, `/relay group create|join|leave|rename|add|list`",
     handler: async (args: string, ctx: any) => {
       if (!relay) return;
       const [cmd, ...rest] = args.trim().split(/\s+/);
       try {
-        if (cmd === "link") relay.link(selfId, rest.join(" "));
+        if (cmd === "link") relay.link(selfId, rest[0] ?? "", rest[1]);
         else if (cmd === "unlink") relay.unlink(selfId);
+        else if (cmd === "group") {
+          ctx.ui.notify(runTool(relay, selfId, readConfig().hopLimit, "relay_group", groupArgs(rest)), "info");
+          status();
+          return;
+        }
         ctx.ui.notify(peersText(relay, selfId), "info");
       } catch (e) {
         ctx.ui.notify(String((e as Error).message), "error");

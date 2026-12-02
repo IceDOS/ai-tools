@@ -1,0 +1,16 @@
+@import "@heroui/styles";
+
+/* Class-based only: the toggle wins over the OS preference both ways. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* Thin scrollbars so the panes stay calm in both themes. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-separator) transparent;
+}

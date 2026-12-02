@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { ancestors, readConfig } from "../core.ts";
-import { tmpRelay } from "./helpers.ts";
+import { tmpRelay, tmpRoot } from "./helpers.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const os = process.getBuiltinModule("node:os") as typeof import("node:os");
@@ -52,13 +53,18 @@ test("findByPid returns the first ancestor with a record", () => {
 });
 
 test("ancestors starts at the given pid and includes the parent", () => {
-  const chain = ancestors(process.pid);
-  assert.equal(chain[0], process.pid);
-  assert.equal(chain[1], process.ppid);
+  const child = spawn("sleep", ["5"]);
+  try {
+    const chain = ancestors(child.pid!);
+    assert.equal(chain[0], child.pid);
+    assert.equal(chain[1], process.pid);
+  } finally {
+    child.kill();
+  }
 });
 
 test("readConfig defaults hopLimit to 10 and reads the config file", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-cfg-"));
+  const dir = tmpRoot("relay-cfg-");
   assert.equal(readConfig({ XDG_CONFIG_HOME: dir }).hopLimit, 10);
   fs.mkdirSync(path.join(dir, "agent-relay"));
   fs.writeFileSync(path.join(dir, "agent-relay", "config.json"), JSON.stringify({ hopLimit: 3 }));
@@ -113,7 +119,7 @@ test("non-pinned register with input.id rejects dead member id in group", () => 
   const r = relay.register({ kind: "pi", pid: 100, cwd: "/x", id: "22222" });
   assert.notEqual(r.id, "22222");
   assert.match(r.id, /^[0-9a-f]{5}$/);
-  assert.equal(r.group, undefined);
+  assert.deepEqual(r.groups, []);
 });
 
 test("hex loop avoids ids in pin files and group members", () => {
@@ -138,7 +144,7 @@ test("pinned reuse of own id stays allowed even when in pin store and group", ()
   relay.sessions();
   const a2 = relay.register({ kind: "claude", pid: 300, cwd: "/a", session: "c-sess-own" });
   assert.equal(a2.id, a.id);
-  assert.equal(a2.group, g.id);
+  assert.deepEqual(a2.groups, [g.id]);
 });
 
 test("same-process session switch takes back the resumed session's pinned ID and group (pi /resume)", () => {
@@ -146,12 +152,12 @@ test("same-process session switch takes back the resumed session's pinned ID and
   const old = relay.register({ kind: "pi", pid: 100, cwd: "/a", session: "s-old" });
   const peer = relay.register({ kind: "claude", pid: 200, cwd: "/b" });
   relay.link(old.id, peer.id);
-  const gid = relay.get(old.id)!.group!;
+  const gid = relay.get(old.id)!.groups![0];
   relay.unregister(old.id);
   const fresh = relay.register({ kind: "pi", pid: 100, cwd: "/a", session: "s-new" });
   const back = relay.register({ kind: "pi", pid: 100, cwd: "/a", session: "s-old" });
   assert.equal(back.id, old.id);
-  assert.equal(back.group, gid);
+  assert.deepEqual(back.groups, [gid]);
   assert.equal(relay.get(fresh.id), undefined);
   assert.equal(relay.readPin("pi", "s-new"), fresh.id);
   assert.equal(relay.readPin("pi", "s-old"), old.id);

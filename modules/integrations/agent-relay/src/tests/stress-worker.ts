@@ -55,7 +55,8 @@ async function main(): Promise<string> {
       const w = relay.watch(
         id,
         (m: Message) => {
-          if (relay.delivered(m)) got.push(m.id);
+          // Presence notices are mail too, but the driver counts only the messages it sent.
+          if (relay.delivered(m) && !m.event) got.push(m.id);
           return true;
         },
         5,

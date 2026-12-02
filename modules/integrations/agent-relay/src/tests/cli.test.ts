@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { Relay, capText, formatMessage, type Message } from "../core.ts";
-import { resolveTarget, scriptParent, RingBuffer, formatDuration } from "../cli.ts";
+import { Relay, capText, formatMessage, pidAlive, procState, type Message } from "../core.ts";
+import { resolveTarget, runCli, runWeb, scriptParent, RingBuffer, formatDuration } from "../cli.ts";
 import { runHook } from "../hook.ts";
 import { peersText } from "../tools.ts";
 import { tmpRelay } from "./helpers.ts";
@@ -199,11 +199,18 @@ test("ask: agent relay_send to the script ID works without a group, a third sess
 
   const p = spawn("sleep", ["30"]);
   alive.add(p.pid!);
-  relay.register({ kind: "claude", pid: p.pid!, cwd: "/live", id: "11111" });
+  // kind "pi": no other record in this test is a pi, so a real pid that collides with the fake
+  // ones (small pid namespace) cannot rebind this registration to another session.
+  const reg = relay.register({ kind: "pi", pid: p.pid!, cwd: "/live", id: "11111" });
 
   try {
+    const rec = relay.get("11111");
+    const files = fs.readdirSync(path.join(root, "sessions")).join(",");
+    assert.equal(reg.id, "11111", `register rebound to ${reg.id} (pid ${p.pid}, alive ${[...alive]}, files ${files})`);
+    assert.ok(rec, `record 11111 missing (got ${reg.id}, pid ${p.pid}, alive ${[...alive]}, files ${files})`);
+    assert.ok(pidAlive(rec.pid), `pid ${rec.pid} not alive, state ${procState(rec.pid)}`);
     const timeoutRes = runCliCmd(["ask", "--to", "11111", "--timeout", "0.05", "quick question"], { AGENT_RELAY_ROOT: root, AGENT_RELAY_STATE: stateDir });
-    assert.equal(timeoutRes.code, 124);
+    assert.equal(timeoutRes.code, 124, timeoutRes.stderr);
 
     const remainingScripts = relay.sessions().filter((s) => s.kind === "script");
     assert.equal(remainingScripts.length, 0);
@@ -487,4 +494,112 @@ test("RingBuffer edge cases and formatDuration helper", { timeout: 10_000 }, () 
   assert.equal(formatDuration(2100), "2s");
   assert.equal(formatDuration(65_000), "1m 5s");
   assert.equal(formatDuration(3600_000), "1h");
+});
+
+async function capture(fn: () => Promise<number>): Promise<string> {
+  const chunks: string[] = [];
+  const orig = process.stdout.write.bind(process.stdout);
+  (process.stdout as any).write = (c: unknown) => {
+    chunks.push(String(c));
+    return true;
+  };
+  try {
+    await fn();
+  } finally {
+    (process.stdout as any).write = orig;
+  }
+  return chunks.join("");
+}
+
+test("channel and moderation subcommands", async () => {
+  const { relay } = tmpRelay();
+  const a = relay.register({ kind: "pi", pid: 100, cwd: "/a", id: "aaaa1", name: "planner" });
+  const b = relay.register({ kind: "claude", pid: 200, cwd: "/b", id: "bbbb2" });
+  const g = relay.link(a.id, b.id);
+  const env = { AGENT_RELAY_TARGET: a.id };
+  const run = (argv: string[]) => capture(() => runCli(argv, env, relay));
+
+  assert.equal(await run(["channel", "list"]), "#all 2 members (you are in)\n");
+  assert.equal(await run(["channel", "create", "dev"]), "created #dev\n");
+  assert.equal(await run(["channel", "join", "dev"]), "joined #dev\n");
+  assert.equal(await run(["channel", "leave", "dev"]), "left #dev\n");
+  await assert.rejects(() => run(["channel", "create"]), /requires a channel name/);
+  assert.equal(await run(["pause", "bbbb2"]), "bbbb2 paused\n");
+  assert.equal(relay.paused(b.id), true);
+  assert.equal(await run(["resume", b.id]), `${b.id} resumed\n`);
+  assert.equal(await run(["ban", b.id, "--channel", "dev"]), `${b.id} ban #dev in ${g.id}\n`);
+  assert.deepEqual(relay.channel(g.id, "dev")!.banned, [b.id]);
+  assert.equal(await run(["unban", b.id, "--channel", "dev"]), `${b.id} unban #dev in ${g.id}\n`);
+  assert.deepEqual(relay.channel(g.id, "dev")!.banned, []);
+  assert.equal(await run(["kick", b.id]), `${b.id} kick in ${g.id}\n`);
+  assert.deepEqual(relay.get(b.id)?.groups, []);
+});
+
+// A10: `web` starts the user unit, and spawns a server of its own only when the unit is absent.
+async function runWebCase(argv: string[], deps: Parameters<typeof runWeb>[2]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const o1 = process.stdout.write.bind(process.stdout);
+  const o2 = process.stderr.write.bind(process.stderr);
+  (process.stdout as any).write = (c: unknown) => (out.push(String(c)), true);
+  (process.stderr as any).write = (c: unknown) => (err.push(String(c)), true);
+  let code = -1;
+  try {
+    code = await runWeb(argv, {} as typeof process.env, deps);
+  } finally {
+    (process.stdout as any).write = o1;
+    (process.stderr as any).write = o2;
+  }
+  return { code, out: out.join(""), err: err.join("") };
+}
+
+test("A10 web starts the user unit and falls back only when it is missing", async () => {
+  const calls: string[][] = [];
+  const spawned: string[][] = [];
+  const parseOptions = (a: string[]) => ({ host: "127.0.0.1", port: a.includes("--port") ? Number(a[a.indexOf("--port") + 1]) : 7810 });
+  const unit = (ok: boolean, missing = false) => ({
+    parseOptions,
+    systemctl: (args: string[]) => (calls.push(args), { ok, missing, error: missing ? "Unit agent-relay-web.service not found." : "boom" }),
+    spawnServer: (argv: string[]) => spawned.push(argv),
+    sleep: async () => {},
+  });
+  // Port closed, then open once the unit starts.
+  let probes = 0;
+  const unitPath = { ...unit(true), portOpen: async () => ++probes > 1, waitMs: 0 };
+
+  const started = await runWebCase([], unitPath);
+  assert.equal(started.code, 0);
+  assert.equal(started.out, "http://127.0.0.1:7810\n");
+  assert.deepEqual(calls, [["start", "agent-relay-web.service"]], "the unit is started, not a bare server");
+  assert.deepEqual(spawned, [], "no server is spawned behind the unit");
+
+  probes = 0;
+  const missing = await runWebCase([], { ...unit(false, true), portOpen: async () => false });
+  assert.equal(missing.code, 0);
+  assert.deepEqual(calls.at(-1), ["start", "agent-relay-web.service"], "the unit is tried first");
+  assert.deepEqual(spawned, [[]], "without a unit the CLI serves it itself");
+  assert.match(missing.out, /\(agent-relay-web\.service is not installed; started it directly\)\n$/);
+
+  spawned.length = 0;
+  calls.length = 0;
+  const broken = await runWebCase([], { ...unit(false), portOpen: async () => false });
+  assert.equal(broken.code, 1);
+  assert.deepEqual(spawned, [], "a unit that exists but fails is reported, not bypassed");
+  assert.match(broken.err, /failed to start: boom/);
+
+  const slow = await runWebCase([], { ...unit(true), portOpen: async () => false, waitMs: 0 });
+  assert.equal(slow.code, 1);
+  assert.match(slow.err, /started, but http:\/\/127\.0\.0\.1:7810 stayed closed/);
+  assert.deepEqual(spawned, []);
+
+  probes = 99;
+  const running = await runWebCase([], { ...unit(true), portOpen: async () => true });
+  assert.equal(running.out, "http://127.0.0.1:7810 (already running)\n");
+  assert.deepEqual(spawned, []);
+
+  // A flag is a dev server on that port; the unit is neither started nor consulted.
+  const dev = await runWebCase(["--port", "7999"], { ...unit(true), portOpen: async () => false });
+  assert.equal(dev.code, 0);
+  assert.deepEqual(spawned, [["--port", "7999"]]);
+  assert.match(dev.out, /:7999 \(started directly: --port 7999\)\n$/);
 });

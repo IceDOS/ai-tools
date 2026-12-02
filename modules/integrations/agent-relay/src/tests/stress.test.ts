@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { Relay } from "../core.ts";
-import { tmpRelay } from "./helpers.ts";
+import { tmpRelay, tmpRoot } from "./helpers.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const os = process.getBuiltinModule("node:os") as typeof import("node:os");
@@ -36,7 +36,7 @@ interface Root {
 }
 
 function sandbox(limit?: number): Root {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-stress-"));
+  const root = tmpRoot("relay-stress-");
   const stateDir = path.join(root, "state");
   const env = {
     AGENT_RELAY_ROOT: root,
@@ -204,7 +204,7 @@ test("a session write cannot drop a field another writer just set", () => {
   slow.update(a.id, { agent: { n: 1 } });
 
   const rec = relay.get(a.id)!;
-  assert.ok(rec.group, "the group link landed before the write");
+  assert.ok(rec.groups?.length, "the group link landed before the write");
   assert.deepEqual(rec.agent, { n: 1 }, "and the update landed on top of it");
 });
 
@@ -276,7 +276,7 @@ test("six processes joining at once end up in one group", { timeout: 30_000 }, a
     assert.equal(groupsIn(s.root).length, 1, "one group file, not one per racer");
     const g = groupsIn(s.root)[0];
     assert.deepEqual(new Set(g.members), new Set(["dad01", ...ids]), "nobody was lost");
-    for (const id of ["dad01", ...ids]) assert.equal(s.relay.get(id)?.group, g.id, `${id} points at that group`);
+    for (const id of ["dad01", ...ids]) assert.deepEqual(s.relay.get(id)?.groups, [g.id], `${id} points at that group`);
 
     fs.writeFileSync(s.done, "");
     const groups = (await Promise.all(jobs.map((j) => j.done))).map((r) => r.group!);
@@ -286,7 +286,7 @@ test("six processes joining at once end up in one group", { timeout: 30_000 }, a
   }
 });
 
-test("two groups merging from several processes at once keep every member", { timeout: 30_000 }, async () => {
+test("two groups bridged from several processes at once stay separate", { timeout: 30_000 }, async () => {
   const s = sandbox(1000);
   const kids: ChildProcess[] = [];
   const go = (args: string[]) => {
@@ -311,10 +311,13 @@ test("two groups merging from several processes at once keep every member", { ti
     // A live id belongs to the first joiner, so the bridges get fresh ids of their own.
     await linked(s, ["e0002", "e0006", "e0003"], s.done2);
 
+    // Linking never merges: each bridger joins the peer's group and keeps its own.
     const files = groupsIn(s.root);
-    assert.equal(files.length, 1, "the merge leaves one group");
-    assert.deepEqual(new Set(files[0].members), new Set([...left, ...right]), "every member survived the merge");
-    for (const id of [...left, ...right]) assert.equal(s.relay.get(id)?.group, files[0].id, `${id} points at the merged group`);
+    assert.equal(files.length, 2, "still two groups, never one");
+    const all = new Set(files.flatMap((f) => f.members));
+    assert.deepEqual(all, new Set([...left, ...right]), "every member survived the bridge");
+    const twice = ["e0002", "e0006", "e0003"].filter((id) => (s.relay.get(id)?.groups ?? []).length === 2);
+    assert.equal(twice.length, 3, "each bridger is in both groups");
 
     fs.writeFileSync(s.done2, "");
     await Promise.all(bridges.map((j) => j.done));
@@ -324,3 +327,4 @@ test("two groups merging from several processes at once keep every member", { ti
     for (const c of kids) c.kill("SIGKILL");
   }
 });
+

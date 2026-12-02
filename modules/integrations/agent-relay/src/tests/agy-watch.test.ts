@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BUSY_SETTLE_MS, PENDING_LEASE_MS, PROMPT_QUIET_MS, PTY_QUIET_MS, findAgy, makeDeliver, socketPty, type PasteResult, type Pty } from "../agy-watch.ts";
 import { formatMessage, Relay } from "../core.ts";
-import { tmpRelay } from "./helpers.ts";
+import { tmpRelay, tmpRoot } from "./helpers.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
@@ -187,7 +187,7 @@ test("messages handed to a continue are not pasted until that lease expires", as
 test("socketPty keeps the silence agy_pty measured, so a quiet queue is delivered", async () => {
   const net = process.getBuiltinModule("node:net") as typeof import("node:net");
   const os = process.getBuiltinModule("node:os") as typeof import("node:os");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-sock-"));
+  const dir = tmpRoot("relay-sock-");
   const sock = path.join(dir, "pty.sock");
   const pasted: string[] = [];
   const server = net.createServer((c) => {

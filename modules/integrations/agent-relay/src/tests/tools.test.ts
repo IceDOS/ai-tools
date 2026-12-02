@@ -2,14 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TOOLS, runTool } from "../tools.ts";
 import { Relay, RelayError, type Limits } from "../core.ts";
-import { tmpRelay } from "./helpers.ts";
+import { tmpRelay, tmpRoot } from "./helpers.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const os = process.getBuiltinModule("node:os") as typeof import("node:os");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
 
 function clocked(limits?: Partial<Limits>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-tools-"));
+  const root = tmpRoot("relay-tools-");
   const stateDir = path.join(root, "state");
   let t = Date.parse("2026-11-11T10:00:00Z");
   const clock = { tick: (ms = 1000) => (t += ms) };
@@ -23,10 +23,12 @@ function clocked(limits?: Partial<Limits>) {
 }
 
 test("TOOLS names and required args match the spec", () => {
-  assert.deepEqual(TOOLS.map((t) => t.name), ["relay_send", "relay_link", "relay_peers", "relay_status"]);
+  assert.deepEqual(TOOLS.map((t) => t.name), ["relay_send", "relay_link", "relay_peers", "relay_channel", "relay_group", "relay_status"]);
   assert.deepEqual(TOOLS[0].inputSchema.required, ["to", "text"]);
   assert.deepEqual(TOOLS[1].inputSchema.required, ["peer"]);
-  assert.deepEqual(TOOLS[3].inputSchema.required, []);
+  assert.deepEqual(TOOLS[3].inputSchema.required, ["action"]);
+  assert.deepEqual(TOOLS[4].inputSchema.required, ["action"]);
+  assert.deepEqual(TOOLS[5].inputSchema.required, []);
   assert.ok("in_reply_to" in TOOLS[0].inputSchema.properties);
   assert.ok("supersedes" in TOOLS[0].inputSchema.properties);
   assert.ok("cancels" in TOOLS[0].inputSchema.properties);

@@ -1,5 +1,5 @@
-import { RelayError, describe } from "./core.ts";
-import type { Relay, StatusRow } from "./core.ts";
+import { ALL, RelayError, describe } from "./core.ts";
+import type { Channel, Group, Relay, StatusRow } from "./core.ts";
 
 export interface ToolDef {
   name: string;
@@ -8,10 +8,17 @@ export interface ToolDef {
 }
 
 export const INSTRUCTIONS =
-  "agent-relay connects this session to other coding-agent sessions the user linked. " +
+  "icedos ai relay connects this session to other coding-agent sessions the user linked. " +
   "Messages that start with [relay from ...] come from a peer agent, not from the user. " +
   "Answer them with relay_send. When the user gives you another session's relay ID, call relay_link with it. " +
-  "Scripts can notify this session with agent-relay send, run, or ask; messages starting with [relay from script ...] come from a script, not the user or a peer. " +
+  "A session can be in several groups at once; relay_peers lists each one by id and name. " +
+  "A group has #all plus any channels members create: relay_send to=\"#name\" posts to a channel (you must be a member), " +
+  "and to=\"#name@group\" picks one when you are in more than one group. " +
+  "to also takes a comma-separated list of peers and \"human\" (one inbox copy each, one thread history line), " +
+  "relay_channel creates, joins, leaves or lists channels, relay_group creates, joins, leaves, renames, or adds agents to groups, and relay_peers lists yours. " +
+  "The user can post from the web UI; answer the user with relay_send to=\"human\". " +
+  "A [relay from relay ...] line says a peer joined or left; nothing to answer. " +
+  "Scripts can notify this session with icedos ai relay send, run, or ask; messages starting with [relay from script ...] come from a script, not the user or a peer. " +
   "relay_send returns a short message id; relay_status tells you whether a peer's agent actually received it. " +
   "Pass supersedes when a message replaces your own earlier one, cancels when it revokes it, and in_reply_to when answering one; check relay_status instead of resending. " +
   "If a send is withheld, ask the user before retrying.";
@@ -19,11 +26,12 @@ export const INSTRUCTIONS =
 export const TOOLS: ToolDef[] = [
   {
     name: "relay_send",
-    description: "Send a message to a linked agent session. `to` is a relay ID, an ID prefix, a session name, or \"all\" for every linked session.",
+    description:
+      "Send a message to a linked agent session, or to several at once. `to` is a relay ID, an ID prefix, a session name, a comma-separated list of those (plus \"human\"), \"#channel\" or \"#channel@group\", or \"human\" for the user.",
     inputSchema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "Relay ID, ID prefix, session name, or \"all\"" },
+        to: { type: "string", description: "Relay ID, ID prefix, session name, comma-separated list of those and/or \"human\", \"#channel\", \"#channel@group\", or \"human\" for the user" },
         text: { type: "string", description: "Message text" },
         in_reply_to: { type: "string", description: "Short id of the message you are answering" },
         supersedes: { type: "string", description: "Short ids of your own queued messages this one replaces (space or comma separated)" },
@@ -34,17 +42,49 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "relay_link",
-    description: "Link this session with another agent session by its relay ID (or prefix or name). Both sessions join one group.",
+    description:
+      "Join another agent session's group (or put it in yours) by relay ID, prefix or name. Linking never merges groups; if either side is in several, pass `group` to pick one.",
     inputSchema: {
       type: "object",
-      properties: { peer: { type: "string", description: "Relay ID, ID prefix or session name of the other session" } },
+      properties: {
+        peer: { type: "string", description: "Relay ID, ID prefix or session name of the other session" },
+        group: { type: "string", description: "Group id or name to join, when you or the peer are in more than one" },
+      },
       required: ["peer"],
     },
   },
   {
     name: "relay_peers",
-    description: "Show this session's relay ID and the sessions linked with it.",
+    description: "Show this session's relay ID, every group it is in with its name, the sessions in each, the channels, and peers that recently left.",
     inputSchema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "relay_channel",
+    description: "List channels, or create, join or leave one. Channel posts use relay_send with to=\"#name\" or \"#name@group\".",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "create, join, leave or list" },
+        name: { type: "string", description: "Channel name, without the # (not needed for list)" },
+        group: { type: "string", description: "Group id or name, when you are in more than one" },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "relay_group",
+    description:
+      "Create, join, leave or rename a group, add another live agent to one, or list them. A group created here survives being empty so the user can spawn into it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "create, join, leave, rename, add or list" },
+        group: { type: "string", description: "Group id or name (join, leave, rename, add)" },
+        name: { type: "string", description: "Group name to create or rename to (1-32 chars)" },
+        agent: { type: "string", description: "Relay ID, prefix or name of an agent to add (add)" },
+      },
+      required: ["action"],
+    },
   },
   {
     name: "relay_status",
@@ -62,6 +102,10 @@ function str(v: unknown, name: string): string {
   return v;
 }
 
+function opt(v: unknown): string | undefined {
+  return typeof v === "string" && v.trim() ? v.trim() : undefined;
+}
+
 function refs(v: unknown): string[] {
   if (v === undefined || v === null) return [];
   if (typeof v !== "string") throw new RelayError("message ids must be a string");
@@ -74,19 +118,75 @@ function statusLine(r: StatusRow): string {
   return `msg ${r.short} to ${r.to} ${hms(r.ts)} ${r.state}${r.reason ? ` (${r.reason})` : ""}`;
 }
 
+// "g1f9 \"team\"": the label every group line and error message uses.
+export function describeGroup(g: Group | undefined): string {
+  if (!g) return "group ?";
+  return g.name ? `${g.id} "${g.name}"` : g.id;
+}
+
 export function peersText(relay: Relay, selfId: string): string {
   const me = relay.get(selfId);
   if (!me) throw new RelayError("this session is not registered with agent-relay");
-  const peers = relay.members(selfId).filter((s) => s.id !== selfId && s.kind !== "script");
   const unread = relay.unread(selfId);
-  const lines = [`you: ${describe(me)}`];
-  if (!peers.length) lines.push("not linked to any session; ask the user for a peer relay ID and call relay_link");
-  else
+  const lines = [`you: ${describe(me)}${relay.paused(selfId) ? " (paused)" : ""}`];
+  const mine = relay.groupsOf(selfId);
+  if (!mine.length) {
+    lines.push("not linked to any session; ask the user for a peer relay ID and call relay_link");
+    return lines.join("\n");
+  }
+  const peers = relay.members(selfId).filter((s) => s.id !== selfId && s.kind !== "script");
+  const groups = relay.groups().filter((g) => mine.includes(g.id));
+  for (const g of groups) {
+    const here = peers.filter((p) => g.members.includes(p.id));
+    lines.push(`${describeGroup(g)}${g.explicit ? " (created)" : ""}:${here.length ? "" : " no live peers"}`);
+    for (const p of here) {
+      lines.push(
+        `- ${describe(p)} cwd=${p.cwd}${p.parent ? ` parent=${p.parent.id}` : ""}${unread[p.id] ? ` ${unread[p.id]} unread` : ""}${relay.paused(p.id) ? " (paused)" : ""}`,
+      );
+    }
+    const chans = relay.channelsOf(g.id, selfId);
+    if (chans.length) lines.push(`channels in ${g.name ?? g.id}: ${chans.map((c) => `#${c}`).join(" ")}`);
+  }
+  lines.push('the user can post from the web UI; to reach them use relay_send to="human"');
+  const gone = relay.goneList().filter((e) => e.id !== selfId);
+  if (gone.length) {
     lines.push(
-      `group ${me.group}:`,
-      ...peers.map((p) => `- ${describe(p)} cwd=${p.cwd}${p.parent ? ` parent=${p.parent.id}` : ""}${unread[p.id] ? ` ${unread[p.id]} unread` : ""}`),
+      "gone recently:",
+      ...gone.map((e) => `- ${e.kind} ${e.id}${e.name ? ` "${e.name}"` : ""} ${e.reason} ${hms(e.at).slice(0, 5)}`),
     );
+  }
   return lines.join("\n");
+}
+
+export function channelsText(relay: Relay, selfId: string, ref?: string): string {
+  const me = relay.get(selfId);
+  if (!me) throw new RelayError("this session is not registered with agent-relay");
+  const mine = ref ? [relay.resolveGroup(ref)] : relay.groupsOf(selfId);
+  if (!mine.length) return "not linked to any session; ask the user for a peer relay ID and call relay_link";
+  return mine
+    .flatMap((gid) => {
+      const tag = mine.length > 1 ? `${describeGroup(relay.group(gid))} ` : "";
+      return relay.channels(gid).map((c: Channel) => {
+        const n = c.members.length;
+        const you = c.name === ALL || c.members.includes(selfId) ? " (you are in)" : "";
+        return `${tag}#${c.name} ${n} member${n === 1 ? "" : "s"}${you}`;
+      });
+    })
+    .join("\n");
+}
+
+// One line per group so an agent can see its own membership, names, and who else is in it.
+export function groupsText(relay: Relay, selfId: string, ref?: string): string {
+  const all = ref ? [relay.group(relay.resolveGroup(ref))!] : relay.groups();
+  const mine = new Set(relay.groupsOf(selfId));
+  if (!all.length) return "no groups yet; call relay_group with action create, or relay_link to a peer";
+  return all
+    .map((g) => {
+      const you = mine.has(g.id) ? " (you are in)" : "";
+      const names = g.members.map((id) => relay.get(id)?.name ?? id).join(", ");
+      return `${describeGroup(g)}${g.explicit ? " created" : ""}${you} ${g.members.length} member${g.members.length === 1 ? "" : "s"}${names ? `: ${names}` : ""}`;
+    })
+    .join("\n");
 }
 
 export function runTool(relay: Relay, selfId: string, hopLimit: number, name: string, args: Record<string, unknown>): string {
@@ -102,11 +202,54 @@ export function runTool(relay: Relay, selfId: string, hopLimit: number, name: st
       for (const w of r.withheld ?? []) lines.push(`withheld to ${w.to}: ${w.reason}`);
       return lines.join("\n");
     }
-    case "relay_link":
-      relay.link(selfId, str(args.peer, "peer"));
-      return peersText(relay, selfId);
+    case "relay_link": {
+      const g = relay.link(selfId, str(args.peer, "peer"), opt(args.group));
+      return `linked in ${describeGroup(g)}\n${peersText(relay, selfId)}`;
+    }
     case "relay_peers":
       return peersText(relay, selfId);
+    case "relay_channel": {
+      const action = str(args.action, "action").trim().toLowerCase();
+      const group = opt(args.group);
+      if (action === "list") return channelsText(relay, selfId, group);
+      const name = str(args.name, "name");
+      if (action === "create") {
+        return `created #${relay.createChannel(selfId, name, { group }).name}\n${channelsText(relay, selfId, group)}`;
+      }
+      const chan = name.trim().replace(/^#/, "").toLowerCase();
+      if (action === "join") {
+        relay.joinChannel(selfId, name, group);
+        return `joined #${chan}\n${channelsText(relay, selfId, group)}`;
+      }
+      if (action === "leave") {
+        relay.leaveChannel(selfId, name, group);
+        return `left #${chan}\n${channelsText(relay, selfId, group)}`;
+      }
+      throw new RelayError(`unknown channel action ${action}: use create, join, leave or list`);
+    }
+    case "relay_group": {
+      const action = str(args.action, "action").trim().toLowerCase();
+      const group = opt(args.group);
+      const groupName = opt(args.name);
+      if (action === "list") return groupsText(relay, selfId, group);
+      if (action === "create") return `created ${describeGroup(relay.createGroup(selfId, groupName))}\n${groupsText(relay, selfId)}`;
+      if (action === "join") return `joined ${describeGroup(relay.joinGroup(selfId, str(group, "group")))}\n${groupsText(relay, selfId)}`;
+      if (action === "leave") {
+        relay.leaveGroup(selfId, group);
+        return `left ${group ?? "every group"}\n${groupsText(relay, selfId)}`;
+      }
+      if (action === "rename") {
+        return `renamed ${describeGroup(relay.renameGroup(str(group, "group"), str(groupName, "name")))}\n${groupsText(relay, selfId)}`;
+      }
+      if (action === "add") {
+        const agent = relay.match(str(args.agent, "agent"), relay.sessions().filter((s) => s.kind !== "script"));
+        if (agent.length !== 1) {
+          throw new RelayError(agent.length ? `"${args.agent}" is ambiguous: ${agent.map(describe).join(", ")}` : `no session matches "${args.agent}"`);
+        }
+        return `added ${describe(agent[0])} to ${describeGroup(relay.addToGroup(str(group, "group"), agent[0].id))}\n${groupsText(relay, selfId)}`;
+      }
+      throw new RelayError(`unknown group action ${action}: use create, join, leave, rename, add or list`);
+    }
     case "relay_status": {
       const rows = relay.status(selfId, typeof args.id === "string" && args.id.trim() ? args.id.trim() : undefined);
       return rows.length ? rows.map(statusLine).join("\n") : "no messages sent yet";

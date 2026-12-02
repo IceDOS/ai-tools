@@ -4,7 +4,12 @@
   options.icedos.ai-tools.agent-relay =
     let
       inherit (icedosLib) mkBoolOption mkIntBetweenOption;
-      inherit ((lib.importTOML ./config.toml).icedos.ai-tools.agent-relay) hopLimit statusSegment;
+      inherit ((lib.importTOML ./config.toml).icedos.ai-tools.agent-relay)
+        hopLimit
+        statusSegment
+        historyDays
+        web
+        ;
     in
     {
       hopLimit = mkIntBetweenOption {
@@ -14,6 +19,23 @@
       } 1 100;
 
       statusSegment = mkBoolOption { default = statusSegment; };
+
+      historyDays = mkIntBetweenOption {
+        path = "icedos.ai-tools.agent-relay.historyDays";
+        source = ./config.toml;
+        default = historyDays;
+      } 1 3650;
+
+      web = {
+        # mkBoolOption does not strip the validation keys, so it takes no path/source.
+        enable = mkBoolOption { default = web.enable; };
+
+        port = mkIntBetweenOption {
+          path = "icedos.ai-tools.agent-relay.web.port";
+          source = ./config.toml;
+          default = web.port;
+        } 1024 65535;
+      };
     };
 
   outputs.nixosModules =
@@ -46,7 +68,21 @@
           );
         in
         {
-          environment.systemPackages = [ pkg ];
+          # `icedos ai relay` is the only place the pkg is named for the user; it stays off PATH.
+          icedos.system.toolset.commands = [
+            {
+              command = "ai";
+              help = "AI tooling";
+
+              commands = [
+                {
+                  command = "relay";
+                  bin = "${pkg}/bin/agent-relay";
+                  help = "agent relay: groups, channels, DMs, spawn, web UI";
+                }
+              ];
+            }
+          ];
 
           icedos.ai-tools = {
             skills.pool.agent-relay-scripts = builtins.readFile ./skills/agent-relay-scripts/SKILL.md;
@@ -62,8 +98,9 @@
             claude-code.extraArgs = [
               "--mcp-config"
               "${claudeMcpConfig}"
-              "--dangerously-load-development-channels"
-              "server:agent-relay"
+              # One argv entry: as a separate value the variadic flag eats the next positional,
+              # which is the user's prompt ("entries must be tagged").
+              "--dangerously-load-development-channels=server:agent-relay"
             ];
           }
           // optionalAttrs (has "antigravity") {
@@ -93,11 +130,34 @@
 
           home-manager.sharedModules = [
             (
-              { config, ... }:
               {
-                xdg.configFile."agent-relay/config.json".text = builtins.toJSON { inherit (cfg) hopLimit; };
+                config,
+                lib,
+                pkgs,
+                ...
+              }:
+              {
+                xdg.configFile."agent-relay/config.json".text = builtins.toJSON {
+                  inherit (cfg) hopLimit historyDays;
+                  web.port = cfg.web.port;
+                };
 
-                home.sessionVariables = mkIf (!cfg.statusSegment) { ALIMIT_RELAY_SEGMENT = "0"; };
+                home.sessionVariables = lib.mkMerge [
+                  (mkIf (!cfg.statusSegment) { ALIMIT_RELAY_SEGMENT = "0"; })
+                  (mkIf (!cfg.web.enable) { AGENT_RELAY_NO_WEB = "1"; })
+                ];
+
+                # No WantedBy: core starts it on the first link, and it exits once the group is gone.
+                systemd.user.services.agent-relay-web = mkIf cfg.web.enable {
+                  Unit.Description = "agent-relay chat web UI";
+
+                  Service = {
+                    ExecStart = "${pkg}/bin/agent-relay-web --port ${toString cfg.web.port}";
+                    # spawn runs tmux, which is on no system PATH and missing from a unit's env.
+                    Environment = [ "AGENT_RELAY_TMUX=${pkgs.tmux}/bin/tmux" ];
+                    Restart = "no";
+                  };
+                };
 
                 programs.claude-code = mkIf (config.programs.claude-code.enable or false) {
                   settings.hooks.UserPromptSubmit = [

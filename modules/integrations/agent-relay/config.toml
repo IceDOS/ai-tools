@@ -4,3 +4,13 @@ hopLimit = 10
 
 # Relay ID and peer count in alimit's shared status bar.
 statusSegment = true
+
+# Days of chat history kept in the state dir (pruned hourly).
+historyDays = 30
+
+[icedos.ai-tools.agent-relay.web]
+# Start the chat web UI when a group forms (core starts the user service).
+enable = true
+
+# Loopback port of the chat web UI.
+port = 7810

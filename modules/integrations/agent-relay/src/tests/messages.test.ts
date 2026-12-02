@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Relay, formatMessage, pidAlive, readConfig, type Limits, type Message } from "../core.ts";
+import { tmpRoot } from "./helpers.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const os = process.getBuiltinModule("node:os") as typeof import("node:os");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
 
 function setup(limits?: Partial<Limits>) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-msg-"));
+  const root = tmpRoot("relay-msg-");
   const stateDir = path.join(root, "state");
   let t = Date.parse("2026-11-11T10:00:00Z");
   const clock = { tick: (ms = 1000) => (t += ms) };
@@ -58,7 +59,7 @@ test("send to all fans out without echo", () => {
 
 test("send outside the group, unknown target and ungrouped sender are errors", () => {
   const { relay, a, x } = setup();
-  assert.throws(() => relay.send(a.id, "dddd9", "x", 10), /not in your group/);
+  assert.throws(() => relay.send(a.id, "dddd9", "x", 10), /not in any of your groups/);
   assert.throws(() => relay.send(a.id, "fffff", "x", 10), /no session matches/);
   assert.throws(() => relay.send(x.id, "aaaa1", "x", 10), /not linked/);
 });
@@ -241,7 +242,7 @@ test("a script speaking for an agent says so and answers to the agent", () => {
 });
 
 test("pruning a dead session marks its queued mail withheld for the senders", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-msg-"));
+  const root = tmpRoot("relay-msg-");
   const stateDir = path.join(root, "state");
   const alive = new Set([100, 200]);
   const relay = new Relay({ root, stateDir, isAlive: (p) => alive.has(p), ancestorsOf: (p) => [p] });
@@ -383,7 +384,7 @@ test("a resend that replaces an earlier message is not deduped away", () => {
 });
 
 test("a config file holding null does not break every relay", () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "relay-cfg-"));
+  const home = tmpRoot("relay-cfg-");
   fs.mkdirSync(path.join(home, "agent-relay"), { recursive: true });
   fs.writeFileSync(path.join(home, "agent-relay", "config.json"), "null");
   const cfg = readConfig({ XDG_CONFIG_HOME: home });

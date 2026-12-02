@@ -318,14 +318,14 @@ test("claude /resume takes back the resumed conversation's ID and group", () => 
   const old = relay.register({ kind: "claude", pid: 200, cwd: "/b", session: "conv-old" });
   const peer = relay.register({ kind: "pi", pid: 100, cwd: "/a" });
   relay.link(old.id, peer.id);
-  const gid = relay.get(old.id)!.group!;
+  const gid = relay.get(old.id)!.groups![0];
   relay.unregister(old.id); // claude killed
   const fresh = relay.register({ kind: "claude", pid: 200, cwd: "/b", session: "conv-new" });
   assert.notEqual(fresh.id, old.id);
   const note = runHook("claude-session-start", JSON.stringify({ session_id: "conv-old", source: "resume" }), relay, 200, {});
   const rec = relay.findByPid([200], ["claude"])!;
   assert.equal(rec.id, old.id);
-  assert.equal(rec.group, gid);
+  assert.deepEqual(rec.groups, [gid]);
   assert.equal(relay.get(fresh.id), undefined);
   assert.match(note, new RegExp(old.id));
   // The ID it left stays with the new conversation.

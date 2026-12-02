@@ -5,7 +5,7 @@ const os = process.getBuiltinModule("node:os") as typeof import("node:os");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
 import { Relay, RelayError } from "../core.ts";
 
-import { tmpRelay } from "./helpers.ts";
+import { tmpRelay, tmpRoot } from "./helpers.ts";
 
 function four() {
   const t = tmpRelay();
@@ -20,8 +20,8 @@ test("link creates a group visible from both sides", () => {
   const { relay, a, b } = four();
   const g = relay.link(a.id, "bbb");
   assert.deepEqual(g.members.sort(), [a.id, b.id].sort());
-  assert.equal(relay.get(a.id)?.group, g.id);
-  assert.equal(relay.get(b.id)?.group, g.id);
+  assert.deepEqual(relay.get(a.id)?.groups, [g.id]);
+  assert.deepEqual(relay.get(b.id)?.groups, [g.id]);
   assert.deepEqual(relay.members(b.id).map((s) => s.id).sort(), [a.id, b.id].sort());
 });
 
@@ -32,13 +32,18 @@ test("link by name works and a third session joins the group", () => {
   assert.deepEqual(relay.group(g.id)?.members.sort(), [a.id, b.id, c.id].sort());
 });
 
-test("linking members of two groups merges them", () => {
+test("linking members of two groups never merges them", () => {
   const { relay, a, b, c, d } = four();
-  relay.link(a.id, b.id);
-  relay.link(c.id, d.id);
+  const g1 = relay.link(a.id, b.id);
+  const g2 = relay.link(c.id, d.id);
+  // b and c are each in one group, so b joins c's: the two groups stay apart.
   const g = relay.link(b.id, c.id);
-  assert.deepEqual(g.members.sort(), [a.id, b.id, c.id, d.id].sort());
-  for (const s of [a, b, c, d]) assert.equal(relay.get(s.id)?.group, g.id);
+  assert.equal(g.id, g2.id);
+  assert.deepEqual(relay.group(g1.id)?.members.sort(), [a.id, b.id].sort());
+  assert.deepEqual(relay.group(g2.id)?.members.sort(), [b.id, c.id, d.id].sort());
+  assert.deepEqual(relay.get(b.id)?.groups?.slice().sort(), [g1.id, g2.id].sort());
+  assert.deepEqual(relay.get(a.id)?.groups, [g1.id]);
+  assert.equal(relay.groups().length, 2);
 });
 
 test("unknown, empty and self targets are errors", () => {
@@ -52,8 +57,8 @@ test("unlink leaves the group and a one-member group disappears", () => {
   const { relay, a, b } = four();
   const g = relay.link(a.id, b.id);
   relay.unlink(a.id);
-  assert.equal(relay.get(a.id)?.group, undefined);
-  assert.equal(relay.get(b.id)?.group, undefined);
+  assert.deepEqual(relay.get(a.id)?.groups, []);
+  assert.deepEqual(relay.get(b.id)?.groups, []);
   assert.equal(relay.group(g.id), undefined);
 });
 
@@ -71,8 +76,8 @@ test("rejoin group after restart", () => {
   const a = relay.register({ kind: "claude", pid: 100, cwd: "/a", session: "c-sess-1" });
   const b = relay.register({ kind: "pi", pid: 200, cwd: "/b", session: "p-sess-2" });
   const g = relay.link(a.id, b.id);
-  assert.equal(relay.get(a.id)?.group, g.id);
-  assert.equal(relay.get(b.id)?.group, g.id);
+  assert.deepEqual(relay.get(a.id)?.groups, [g.id]);
+  assert.deepEqual(relay.get(b.id)?.groups, [g.id]);
 
   alive.delete(100);
   relay.sessions();
@@ -82,7 +87,7 @@ test("rejoin group after restart", () => {
   alive.add(300);
   const a2 = relay.register({ kind: "claude", pid: 300, cwd: "/a", session: "c-sess-1" });
   assert.equal(a2.id, a.id);
-  assert.equal(a2.group, g.id);
+  assert.deepEqual(a2.groups, [g.id]);
   assert.deepEqual(relay.members(a2.id).map((s) => s.id).sort(), [a.id, b.id].sort());
   assert.deepEqual(relay.members(b.id).map((s) => s.id).sort(), [a.id, b.id].sort());
 });
@@ -92,7 +97,7 @@ test("group survives a wiped runtime root with pins kept", () => {
   const a = relay.register({ kind: "claude", pid: 100, cwd: "/a", session: "c-sess-wiped" });
   const b = relay.register({ kind: "pi", pid: 200, cwd: "/b", session: "p-sess-wiped" });
   const g = relay.link(a.id, b.id);
-  assert.equal(relay.get(a.id)?.group, g.id);
+  assert.deepEqual(relay.get(a.id)?.groups, [g.id]);
 
   for (const f of fs.readdirSync(root)) {
     if (f !== "state") fs.rmSync(path.join(root, f), { recursive: true, force: true });
@@ -107,8 +112,8 @@ test("group survives a wiped runtime root with pins kept", () => {
   const b2 = rebootRelay.register({ kind: "pi", pid: 400, cwd: "/b", session: "p-sess-wiped" });
   assert.equal(a2.id, a.id);
   assert.equal(b2.id, b.id);
-  assert.equal(a2.group, g.id);
-  assert.equal(b2.group, g.id);
+  assert.deepEqual(a2.groups, [g.id]);
+  assert.deepEqual(b2.groups, [g.id]);
   assert.deepEqual(rebootRelay.members(a2.id).map((s) => s.id).sort(), [a.id, b.id].sort());
 });
 
@@ -130,7 +135,7 @@ test("stale group pruned", () => {
 });
 
 test("migration of old groups dir", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-legacy-"));
+  const root = tmpRoot("relay-legacy-");
   const stateDir = path.join(root, "state");
   const legacyDir = path.join(root, "groups");
   fs.mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
@@ -142,7 +147,7 @@ test("migration of old groups dir", () => {
 });
 
 test("prune/unlink a migrated group stays gone across new Relay constructors", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-migrated-"));
+  const root = tmpRoot("relay-migrated-");
   const stateDir = path.join(root, "state");
   const legacyDir = path.join(root, "groups");
   fs.mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
