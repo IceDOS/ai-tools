@@ -175,6 +175,26 @@ test("an unacked batch is retried at the next settle", async () => {
   await t.fire("session_shutdown");
 });
 
+test("a send pi defers during agent_settled is not resent while it waits", async () => {
+  const t = await setup(40);
+  t.state.idle = true;
+  await t.fire("agent_end");
+  t.relay.send(t.peer.id, t.me.id, "brief", 10);
+  await until(() => t.sent.length === 1, "the deferred injection");
+
+  // pi-rlm's refine() holds agent_settled for a minute while the watcher keeps polling.
+  for (let i = 0; i < 20; i++) {
+    t.clock.advance(40);
+    await t.fire("tool_execution_end");
+  }
+  assert.equal(t.sent.length, 1);
+
+  await t.fire("agent_start");
+  await t.fire("message_start", relayMsg());
+  assert.equal(t.relay.pending(t.me.id).length, 0);
+  await t.fire("session_shutdown");
+});
+
 test("a delivered batch is read once its run settles", async () => {
   const t = await setup();
   t.state.idle = true;

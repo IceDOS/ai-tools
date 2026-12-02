@@ -6,6 +6,8 @@ const ACK_MS = 5000;
 // A dead model would eat a batch per flush, so a failed run holds mail until a probe finds a live model.
 const PROBE_MS = 60_000;
 const PROBE_MAX_MS = 600_000;
+// pi defers a send made while agent_settled handlers run (pi-rlm's refine() can take minutes) without telling us.
+const SETTLE_MAX_MS = 600_000;
 
 type Clock = { setTimeout: (fn: () => void, ms: number) => any; clearTimeout: (h: any) => void };
 
@@ -28,6 +30,7 @@ export default function (
   // From a turn's first tool start to its turn_end: a steer sent then reaches the model right after the tools.
   let toolPhase = false;
   let steered = false; // inFlight went out as a steer, so it has no ack timer
+  let settling = false; // agent_end to agent_start: a send now may sit in pi's deferred queue
   let modelDown = false;
   let probing = false;
   let backoffMs = probeMs;
@@ -113,13 +116,19 @@ export default function (
       return false;
     }
     // sendMessage only reports failures through runner.emitError, so the ack comes from message_start.
-    ackTimer = clock.setTimeout(() => {
-      inFlight = [];
-      ackTimer = undefined;
-    }, ackMs);
-    ackTimer.unref?.();
+    armAck(0);
     status();
     return false;
+  };
+
+  // A resend while pi still holds the deferred copy would run the same mail twice.
+  const armAck = (waited: number) => {
+    ackTimer = clock.setTimeout(() => {
+      ackTimer = undefined;
+      if (settling && waited + ackMs < SETTLE_MAX_MS) armAck(waited + ackMs);
+      else inFlight = [];
+    }, ackMs);
+    ackTimer.unref?.();
   };
 
   const ack = () => {
@@ -204,6 +213,14 @@ export default function (
     toolPhase = false;
   });
 
+  pi.on("agent_end", async () => {
+    settling = true;
+  });
+
+  pi.on("agent_start", async () => {
+    settling = false;
+  });
+
   pi.on("agent_settled", async () => {
     toolPhase = false;
     // A steer that never reached the model was dropped with the queue; the inbox still has it.
@@ -239,6 +256,7 @@ export default function (
     probing = false;
     toolPhase = false;
     steered = false;
+    settling = false;
     inFlight = [];
     awaitingRead = [];
   });
