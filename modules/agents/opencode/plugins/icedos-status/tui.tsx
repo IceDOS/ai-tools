@@ -5,6 +5,7 @@ import { Plugin } from "@opencode/plugin/tui";
 import { createSignal, Show } from "solid-js";
 import {
   composeVpnRow,
+  composeRelayRow,
   clearExecutionTools,
   composeTitle,
   composeToolTimer,
@@ -17,6 +18,7 @@ import {
   getOldestRunningTool,
   parseRlmChildrenRow,
   readChildLogSample,
+  readRelayState,
   pickGlyph,
   recordToolName,
   startTool,
@@ -211,8 +213,12 @@ export default Plugin.define({
       );
     }
 
-    // 5. Relay ID; agent-relay writes it per session on the first model request.
-    const relayRoots = `${process.env.XDG_RUNTIME_DIR || "/tmp"}/agent-relay/opencode/roots`;
+    // 5. Relay row; agent-relay writes the ID per session on the first model request.
+    const relayRoot = process.env.AGENT_RELAY_ROOT || `${process.env.XDG_RUNTIME_DIR || "/tmp"}/agent-relay`;
+    // Group names live in the state dir, which is not under the runtime root.
+    const relayStateDir =
+      process.env.AGENT_RELAY_STATE ||
+      `${process.env.XDG_STATE_HOME || `${process.env.HOME || ""}/.local/state`}/icedos/agent-relay`;
     const [relayTick, setRelayTick] = createSignal(0);
     const relayInterval = setInterval(() => setRelayTick((t) => t + 1), 2000);
     cleanups.push(() => clearInterval(relayInterval));
@@ -220,16 +226,13 @@ export default Plugin.define({
       context.ui.slot({
         append: "prompt.footer.status",
         render: (input) => {
-          const relayId = () => {
+          const relayRow = () => {
             relayTick();
             if (!input.sessionID) return undefined;
-            try {
-              return String(JSON.parse(readFileSync(`${relayRoots}/${input.sessionID}.json`, "utf8")).relayId || "") || undefined;
-            } catch {
-              return undefined;
-            }
+            const state = readRelayState(relayRoot, input.sessionID, undefined, relayStateDir);
+            return state ? composeRelayRow(state) : undefined;
           };
-          return <Show when={relayId()}>{(id) => <text fg={context.theme.text.muted}>relay {id()}</text>}</Show>;
+          return <Show when={relayRow()}>{(row) => <text fg={context.theme.text.muted}>{row()}</text>}</Show>;
         },
       }),
     );

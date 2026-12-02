@@ -1,5 +1,5 @@
 // Unit tests for icedos-status pure helpers using node:test.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -14,6 +14,10 @@ import {
   finishTool,
   clearExecutionTools,
   composeVpnRow,
+  composeRelayRow,
+  groupLabel,
+  groupNames,
+  recordGroups,
   getOldestRunningTool,
   formatDuration,
   formatTime,
@@ -29,6 +33,7 @@ import {
   parseChildLog,
   parseRlmChildrenRow,
   readChildLogSample,
+  readRelayState,
   updateToolProgress,
 } from "./lib.ts";
 
@@ -336,4 +341,110 @@ test("title keeps changing while working and stands still when idle", () => {
   const later = composeTitle("◰", "ses_1", "OpenCode", composeToolTimer("bash", 1200));
   assert.notEqual(early, later);
   assert.equal(later, "◰ ses_1 · ⏱ bash 1.2s");
+});
+
+test("composeRelayRow shows the group next to the relay id", () => {
+  assert.equal(composeRelayRow({ id: "abc12", groups: [], peers: 0 }), "relay abc12");
+  assert.equal(composeRelayRow({ id: "abc12", groups: ["gb04"], peers: 0 }), "relay abc12 · g gb04");
+  assert.equal(composeRelayRow({ id: "abc12", groups: ["gb04"], peers: 1 }), "relay abc12 · g gb04 · 1 peer");
+  assert.equal(composeRelayRow({ id: "abc12", groups: ["gb04"], peers: 2 }), "relay abc12 · g gb04 · 2 peers");
+});
+
+test("composeRelayRow lists up to two groups by name and counts the rest", () => {
+  assert.equal(composeRelayRow({ id: "abc12", groups: ["g1", "g2"], peers: 0 }), "relay abc12 · g g1,g2");
+  assert.equal(
+    composeRelayRow({ id: "abc12", groups: ["g1", "g2"], names: { g1: "planner" }, peers: 0 }),
+    "relay abc12 · g planner,g2",
+  );
+  assert.equal(
+    composeRelayRow({ id: "abc12", groups: ["g1", "g2", "g3"], names: { g1: "planner" }, peers: 3 }),
+    "relay abc12 · g planner+2 · 3 peers",
+  );
+});
+
+test("recordGroups reads the new list and falls back to the old single group", () => {
+  assert.deepEqual(recordGroups({ groups: ["g1", "g2"], group: "old" }), ["g1", "g2"]);
+  assert.deepEqual(recordGroups({ group: "old" }), ["old"]);
+  assert.deepEqual(recordGroups({ groups: [] , group: "old" }), ["old"]);
+  assert.deepEqual(recordGroups({}), []);
+  assert.deepEqual(recordGroups(undefined), []);
+});
+
+test("groupNames reads names from the state dir and skips anything unsafe", () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "icedos-test-"));
+  try {
+    mkdirSync(path.join(tmpDir, "groups"), { recursive: true });
+    writeFileSync(path.join(tmpDir, "groups", "g1.json"), JSON.stringify({ id: "g1", name: "planner" }));
+    writeFileSync(path.join(tmpDir, "groups", "g2.json"), JSON.stringify({ id: "g2" }));
+    assert.deepEqual(groupNames(tmpDir, ["g1", "g2", "../../etc/passwd", "missing"]), { g1: "planner" });
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("readRelayState keeps a group that only the group file records", () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "icedos-test-"));
+  try {
+    const roots = path.join(tmpDir, "opencode", "roots");
+    const sessions = path.join(tmpDir, "sessions");
+    mkdirSync(roots, { recursive: true });
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(path.join(roots, "ses_root.json"), JSON.stringify({ relayId: "abc12" }));
+    // The record never learned its group; the group file still lists the session.
+    writeFileSync(path.join(sessions, "abc12.json"), JSON.stringify({ id: "abc12", kind: "opencode", pid: 1 }));
+    mkdirSync(path.join(tmpDir, "state", "groups"), { recursive: true });
+    writeFileSync(path.join(tmpDir, "state", "groups", "gf1a.json"), JSON.stringify({ id: "gf1a", members: ["abc12"] }));
+    assert.deepEqual(readRelayState(tmpDir, "ses_root", () => true, path.join(tmpDir, "state")), {
+      id: "abc12",
+      groups: ["gf1a"],
+      peers: 0,
+    });
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("readRelayState reads the relay id, group and live peers from agent-relay files", () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "icedos-test-"));
+  try {
+    const roots = path.join(tmpDir, "opencode", "roots");
+    const sessions = path.join(tmpDir, "sessions");
+    mkdirSync(roots, { recursive: true });
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(path.join(roots, "ses_root.json"), JSON.stringify({ rootSessionID: "ses_root", relayId: "abc12" }));
+    const rec = (id: string, pid: number, group?: string) =>
+      writeFileSync(path.join(sessions, `${id}.json`), JSON.stringify({ id, kind: "opencode", pid, group }));
+    rec("abc12", 1, "gb04");
+    rec("def34", 2, "gb04");
+    rec("zzz99", 3, "gb04");
+    rec("out01", 4, "other");
+
+    const alive = (pid: number) => pid !== 3;
+    assert.deepEqual(readRelayState(tmpDir, "ses_root", alive), { id: "abc12", groups: ["gb04"], peers: 1 });
+    assert.deepEqual(readRelayState(tmpDir, "ses_root", () => true), { id: "abc12", groups: ["gb04"], peers: 2 });
+
+    // A session outside any group shows the bare ID.
+    rec("abc12", 1);
+    assert.deepEqual(readRelayState(tmpDir, "ses_root", alive), { id: "abc12", groups: [], peers: 0 });
+
+    // agent-relay writes the roots entry on the first model request, so there is no row before it.
+    assert.equal(readRelayState(tmpDir, "ses_unknown", alive), undefined);
+
+    // Several groups: peers are the union and names come from the state dir.
+    rec("abc12", 1, "g1");
+    const both = path.join(sessions, "abc12.json");
+    writeFileSync(both, JSON.stringify({ id: "abc12", kind: "opencode", pid: 1, groups: ["g1", "g2"] }));
+    rec("def34", 2, "g2");
+    rec("out01", 4, "other");
+    mkdirSync(path.join(tmpDir, "state", "groups"), { recursive: true });
+    writeFileSync(path.join(tmpDir, "state", "groups", "g1.json"), JSON.stringify({ id: "g1", name: "planner" }));
+    assert.deepEqual(readRelayState(tmpDir, "ses_root", alive, path.join(tmpDir, "state")), {
+      id: "abc12",
+      groups: ["g1", "g2"],
+      names: { g1: "planner" },
+      peers: 1,
+    });
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

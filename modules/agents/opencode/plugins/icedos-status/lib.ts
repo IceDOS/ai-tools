@@ -1,5 +1,5 @@
 // Pure helpers for icedos-status plugin: time formatting, title composition, glyph selection.
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 
 export const DEFAULT_IDLE_GLYPH = "◫";
 export const DEFAULT_WORKING_GLYPHS = ["◰", "◳", "◲", "◱"];
@@ -182,6 +182,114 @@ export function composeVpnRow(s: any, nowSec: number): string | undefined {
   // A flagged host IP while direct means the next call will likely be rate-limited.
   const flagged = typeof s.hostIpFlaggedUntil === "number" && s.hostIpFlaggedUntil > nowSec;
   return flagged ? "vpn direct (host ip flagged)" : "vpn direct";
+}
+
+export interface RelayState {
+  id: string;
+  groups: string[];
+  // gid -> name, only for the groups that have one.
+  names?: Record<string, string>;
+  peers: number;
+}
+
+// `name1,gid2` for up to two groups; past two, the first name and how many more (`name1+2`).
+export function groupLabel(groups: string[], names?: Record<string, string>): string | undefined {
+  const labels = groups.map((gid) => names?.[gid] || gid);
+  if (labels.length === 0) return undefined;
+  if (labels.length <= 2) return labels.join(",");
+  return `${labels[0]}+${labels.length - 1}`;
+}
+
+// Relay row: the session's ID, its groups, then the live peers over all of them.
+export function composeRelayRow(state: RelayState): string {
+  const parts = [`relay ${state.id}`];
+  const label = groupLabel(state.groups ?? [], state.names);
+  if (label) parts.push(`g ${label}`);
+  if (state.peers > 0) parts.push(`${state.peers} peer${state.peers === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
+// A7 records many groups; older records carry a single `group`.
+export function recordGroups(rec: any): string[] {
+  const many = Array.isArray(rec?.groups) ? rec.groups.filter((g: unknown) => typeof g === "string" && g !== "") : [];
+  if (many.length > 0) return many;
+  return typeof rec?.group === "string" && rec.group !== "" ? [rec.group] : [];
+}
+
+// Group names live in <stateDir>/groups/<gid>.json; a missing or unnamed group shows its id.
+export function groupNames(stateDir: string, groups: string[]): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const gid of groups) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(gid)) continue;
+    try {
+      const name = JSON.parse(readFileSync(`${stateDir}/groups/${gid}.json`, "utf8")).name;
+      if (typeof name === "string" && name !== "") names[gid] = name;
+    } catch {}
+  }
+  return names;
+}
+
+// A stale record can miss its group while the group file still lists the session.
+export function memberGroups(stateDir: string, id: string): string[] {
+  const found: string[] = [];
+  let files: string[] = [];
+  try {
+    files = readdirSync(`${stateDir}/groups`).filter((f) => f.endsWith(".json")).sort();
+  } catch {
+    return found;
+  }
+  for (const file of files) {
+    const gid = file.slice(0, -".json".length);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(gid)) continue;
+    try {
+      const members = JSON.parse(readFileSync(`${stateDir}/groups/${file}`, "utf8")).members;
+      if (Array.isArray(members) && members.includes(id)) found.push(gid);
+    } catch {}
+  }
+  return found;
+}
+
+const relayAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// agent-relay keeps the caller's ID in opencode/roots/<session>.json and its group in sessions/<id>.json.
+export function readRelayState(
+  root: string,
+  sessionID: string,
+  alive: (pid: number) => boolean = relayAlive,
+  stateDir?: string,
+): RelayState | undefined {
+  let id = "";
+  try {
+    id = String(JSON.parse(readFileSync(`${root}/opencode/roots/${sessionID}.json`, "utf8")).relayId || "");
+  } catch {
+    return undefined;
+  }
+  if (!id) return undefined;
+  const records: any[] = [];
+  try {
+    for (const file of readdirSync(`${root}/sessions`)) {
+      if (!file.endsWith(".json")) continue;
+      try {
+        records.push(JSON.parse(readFileSync(`${root}/sessions/${file}`, "utf8")));
+      } catch {}
+    }
+  } catch {}
+  const groups = recordGroups(records.find((r) => r?.id === id));
+  // Membership outlives a stale record: the group file still lists the session.
+  if (stateDir) for (const gid of memberGroups(stateDir, id)) if (!groups.includes(gid)) groups.push(gid);
+  const mine = new Set(groups);
+  const peers = groups.length
+    ? records.filter((r) => r?.id !== id && recordGroups(r).some((g) => mine.has(g)) && alive(Number(r?.pid))).length
+    : 0;
+  const names = stateDir && groups.length > 0 ? groupNames(stateDir, groups) : {};
+  return { id, groups, ...(Object.keys(names).length > 0 ? { names } : {}), peers };
 }
 
 
