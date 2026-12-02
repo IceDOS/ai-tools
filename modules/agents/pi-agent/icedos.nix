@@ -69,6 +69,7 @@
         enable = mkBoolOption { default = defaults.terminal-title.enable; };
         idleGlyph = mkStrOption { default = defaults.terminal-title.idleGlyph; };
         workingGlyphs = mkStrListOption { default = defaults.terminal-title.workingGlyphs; };
+        model = mkStrOption { default = defaults.terminal-title.model; };
       };
 
       extensions =
@@ -527,6 +528,7 @@
               path = substituteTs "terminal-title.ts" ./extensions/terminal-title.ts {
                 idleGlyph = title.idleGlyph;
                 workingGlyphs = builtins.toJSON title.workingGlyphs;
+                model = title.model;
               };
             };
 

@@ -102,7 +102,14 @@ export default Plugin.define({
 
       const titleInterval = setInterval(updateTitle, 250);
       cleanups.push(() => clearInterval(titleInterval));
-      cleanups.push(() => context.renderer.setTerminalTitle(""));
+      // The native session is already disposed at shutdown, where clearing the title throws.
+      cleanups.push(() => {
+        try {
+          context.renderer.setTerminalTitle("");
+        } catch {
+          return;
+        }
+      });
     }
 
     // 2. Turn End Banner

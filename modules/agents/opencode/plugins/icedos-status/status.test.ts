@@ -316,3 +316,24 @@ test("updateToolProgress: updates tool name for nested CodeMode calls and revert
   finishTool(tracker, "call_exec");
   assert.equal(getOldestRunningTool(tracker, "sess_1"), undefined);
 });
+
+test("title keeps changing while working and stands still when idle", () => {
+  const working = ["◰", "◳", "◲", "◱"];
+  const running = new Set<string>();
+  for (let tick = 0; tick < 8; tick++) {
+    running.add(composeTitle(pickGlyph(true, tick, "◫", working), "ses_1", "OpenCode"));
+  }
+  assert.equal(running.size, 4);
+
+  const idle = new Set<string>();
+  for (let tick = 0; tick < 8; tick++) {
+    idle.add(composeTitle(pickGlyph(false, tick, "◫", working), "ses_1", "OpenCode"));
+  }
+  assert.deepEqual([...idle], ["◫ ses_1"]);
+
+  // A running tool keeps changing the title even while the glyph repeats.
+  const early = composeTitle("◰", "ses_1", "OpenCode", composeToolTimer("bash", 0));
+  const later = composeTitle("◰", "ses_1", "OpenCode", composeToolTimer("bash", 1200));
+  assert.notEqual(early, later);
+  assert.equal(later, "◰ ses_1 · ⏱ bash 1.2s");
+});

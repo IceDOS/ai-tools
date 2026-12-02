@@ -55,6 +55,9 @@ enable = true
 idleGlyph = "◍"
 # Cycled every 250ms while pi works; each entry is one frame.
 workingGlyphs = ["◴", "◷", "◶", "◵"]
+# The model that titles the session: "" titles only with free opencode-free models and shows the
+# first prompt on any other provider; "provider/id" opts in to that model, an unknown name keeps "".
+model = ""
 
 [icedos.ai-tools.pi-agent.hooks]
 # Commands run when a listed provider fails; exit 0 makes pi retry the request. Each entry:

@@ -285,7 +285,10 @@ Point this repo's `overrideUrl` at the local checkout in the config root
     (`fetchFromGitHub`/`fetchFromGitLab`/`fetchgit`/`path`) and that source's fields.
     `path` is copied into the store at eval time, and pure eval forbids host paths there.
   - `claudeAiMcpServers` controls `ENABLE_CLAUDEAI_MCP_SERVERS` (default false); sets default settings (`remoteControlAtStartup`, `autoCompactWindow`, `promptSuggestionEnabled`, `awaySummaryEnabled`, `autoDreamEnabled`, `precomputeCompactionEnabled`, `attribution`) via mkDefault.
-  - `terminal-title` (on by default) adds title hooks on SessionStart, UserPromptSubmit, Pre/PostToolUse(Failure), Stop and SessionEnd; they run `tool_timer.py`.
+  - `terminal-title` (on by default) sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` and owns the title through
+    `tool_timer.py` hooks (SessionStart, UserPromptSubmit, Pre/PostToolUse(Failure), Stop, SessionEnd):
+    `"<glyph> <title>"` with a working spinner and tool timer. The text is the transcript's
+    `custom-title` (a `/rename`) or else Claude's one-shot `ai-title`; no model call is made for it.
 - `ai-accounts` — **standalone** module that owns `icedos.ai-tools.ai-accounts.users.<name>`
   (self-materialised via `genDefaults`). `ai-account exec <agent> --` picks an account (flag,
   `AI_ACCOUNT_<AGENT>`, sticky, alimit headroom, `default`) and execs the real binary with

@@ -24,21 +24,61 @@ const model = (provider: string, id: string, input: number, output: number) => (
   cost: { input, output },
 });
 
-test("the topic models stay on the provider the user picked, cheapest first", () => {
-  const current = model("b", "big", 5, 15);
-  const small = model("b", "small", 0, 0);
-  const mid = model("b", "mid", 1, 1);
-  assert.deepEqual(lib.topicModels([], undefined), []);
-  assert.deepEqual(lib.topicModels([model("a", "free", 0, 0)], undefined), []);
-  // Nothing else on that provider: the session model itself, never a cheaper one elsewhere.
-  assert.deepEqual(lib.topicModels([model("a", "free", 0, 0)], current).map((m) => m.id), ["big"]);
-  assert.deepEqual(lib.topicModels([model("a", "free", 0, 0), mid, small, current], current).map((m) => m.id), [
-    "small",
-    "mid",
-  ]);
-  // A thinking model can spend the title budget on reasoning and return no text.
-  const thinking = { ...model("b", "think", 0, 0), reasoning: true };
-  assert.deepEqual(lib.topicModels([thinking, small], current).map((m) => m.id), ["small", "think"]);
+test("a model reference is pi's provider/id pair", () => {
+  assert.deepEqual(lib.modelRef("opencode-free/deepseek-v4.1-flash-free"), {
+    provider: "opencode-free",
+    id: "deepseek-v4.1-flash-free",
+  });
+  // An id may hold a slash of its own; the provider is the part before the first one.
+  assert.deepEqual(lib.modelRef(" openrouter/meta/llama "), { provider: "openrouter", id: "meta/llama" });
+  assert.equal(lib.modelRef(""), undefined);
+  assert.equal(lib.modelRef("plain"), undefined);
+  assert.equal(lib.modelRef("/id"), undefined);
+  assert.equal(lib.modelRef("provider/"), undefined);
+});
+
+test("a title spends a model only when it is free or the option names one", () => {
+  const paid = model("b", "paid", 5, 15);
+  const free = model("a", "free", 0, 0);
+  const zenChat = model("opencode-free", "chat", 0, 0);
+  const zenNext = model("opencode-free", "next", 0, 0);
+  const known = [paid, free, zenChat, zenNext];
+  const registry = {
+    find: (provider: string, id: string) => known.find((m) => m.provider === provider && m.id === id),
+    getAvailable: () => known,
+  };
+  // No session model, nothing to title with.
+  assert.deepEqual(lib.topicModels(undefined, registry, ""), []);
+  // A paid session model is never spent on a title.
+  assert.deepEqual(lib.topicModels(paid, registry, ""), []);
+  // opencode-free titles from its own catalog, minus the model being chatted with.
+  assert.deepEqual(lib.topicModels(zenChat, registry, "").map((m) => m.id), ["next"]);
+  // An explicit option is the only model tried, and it may be one the session does not use.
+  assert.deepEqual(lib.topicModels(paid, registry, "a/free").map((m) => m.id), ["free"]);
+  assert.deepEqual(lib.topicModels(zenChat, registry, "a/free").map((m) => m.id), ["free"]);
+  // A name the registry does not know behaves like an empty option.
+  assert.deepEqual(lib.topicModels(paid, registry, "a/nope"), []);
+  assert.deepEqual(lib.topicModels(paid, registry, "no-slash"), []);
+  assert.deepEqual(lib.topicModels(zenChat, registry, "a/nope").map((m) => m.id), ["next"]);
+  // Naming a model in the catalog is the same as letting the catalog pick it.
+  assert.deepEqual(lib.topicModels(zenChat, registry, "opencode-free/next").map((m) => m.id), ["next"]);
+  // A registry without find still resolves from the available list.
+  assert.deepEqual(lib.topicModels(zenChat, { getAvailable: () => [free] }, "a/free").map((m) => m.id), ["free"]);
+});
+
+test("on opencode-free the title rotates over the catalog and skips the session's model", () => {
+  const chat = model("opencode-free", "big-pickle", 0, 0);
+  const next = model("opencode-free", "iceman-free", 0, 0);
+  const other = model("anthropic", "claude", 3, 15);
+  const registry = { getAvailable: () => [chat, next, other] };
+  // Rate limits are per model, so the model the user is chatting with keeps its quota.
+  assert.deepEqual(lib.topicModels(chat, registry, "").map((m) => m.id), ["iceman-free"]);
+  // Another provider gets no title call at all.
+  assert.deepEqual(lib.topicModels(other, registry, ""), []);
+  // Nothing else in the catalog: no request rather than one on the chat model.
+  assert.deepEqual(lib.topicModels(chat, { getAvailable: () => [chat] }, ""), []);
+  // An explicit option still wins on opencode-free.
+  assert.deepEqual(lib.topicModels(chat, registry, "opencode-free/iceman-free").map((m) => m.id), ["iceman-free"]);
 });
 
 test("compose puts one space between glyph and title", () => {
@@ -55,10 +95,26 @@ test("textOf joins only text blocks", () => {
 
 type Handler = (event: any, ctx: any) => unknown;
 
-function harness(options: { name?: string; models?: any[]; model?: any; reply?: string; history?: any[] } = {}) {
+function harness(
+  options: {
+    name?: string;
+    models?: any[];
+    model?: any;
+    reply?: string;
+    replies?: string[];
+    history?: any[];
+    // null stands for a session pi has not persisted yet, which has no id to route on.
+    sessionId?: string | null;
+    // "provider/id" entries that answer with an error, the way a failing provider does.
+    fail?: string[];
+  } = {},
+) {
   const handlers = new Map<string, Handler[]>();
   const titles: string[] = [];
   const streamed: any[] = [];
+  const requests: any[] = [];
+  // One reply per topic call, so a later turn can be given a different topic.
+  const replies = [...(options.replies ?? [options.reply ?? ""])];
   let name = options.name;
   const pi = {
     on(event: string, handler: Handler) {
@@ -73,14 +129,23 @@ function harness(options: { name?: string; models?: any[]; model?: any; reply?: 
   const ctx = {
     mode: "tui",
     model: options.model,
-    sessionManager: { getBranch: () => options.history ?? [] },
+    sessionManager: {
+      getBranch: () => options.history ?? [],
+      getSessionId: () => (options.sessionId === null ? undefined : (options.sessionId ?? "sess-test")),
+    },
     ui: { setTitle: (title: string) => titles.push(title) },
     modelRegistry: {
       getAvailable: () => options.models ?? [],
-      streamSimple: (chosen: any, _context: any, requestOptions: any) => {
+      streamSimple: (chosen: any, requestContext: any, requestOptions: any) => {
         streamed.push(chosen);
+        requests.push(requestContext);
         streamed.at(-1).requestOptions = requestOptions;
-        return { result: async () => ({ stopReason: "end", content: [{ type: "text", text: options.reply ?? "" }] }) };
+        const text = replies.length > 1 ? replies.shift()! : (replies[0] ?? "");
+        const failed = (options.fail ?? []).includes(`${chosen.provider}/${chosen.id}`);
+        return {
+          result: async () =>
+            failed ? { stopReason: "error", content: [] } : { stopReason: "end", content: [{ type: "text", text }] },
+        };
       },
     },
   };
@@ -88,8 +153,14 @@ function harness(options: { name?: string; models?: any[]; model?: any; reply?: 
     for (const handler of handlers.get(event) ?? []) handler({ type: event, ...payload }, ctx);
   };
   terminalTitle(pi as any);
-  return { emit, pi, streamed, titles };
+  return { emit, pi, requests, streamed, titles };
 }
+
+type HarnessOptions = NonNullable<Parameters<typeof harness>[0]>;
+const zen = (id: string) => model("opencode-free", id, 0, 0);
+// A free opencode-free session with a second catalog model, so a title has somewhere to go.
+const zenHarness = (options: HarnessOptions = {}) =>
+  harness({ models: [zen("chat"), zen("title")], model: zen("chat"), ...options });
 
 // Counts the intervals the extension keeps alive, which mocks alone cannot show.
 function liveTimers() {
@@ -182,16 +253,14 @@ test("an unchanged idle title is not written again", () => {
 });
 
 test("a session name wins over a generated topic and the first prompt", async () => {
-  const free = model("a", "free", 0, 0);
-  const paid = model("b", "paid", 5, 15);
-  const { emit, streamed, titles } = harness({ models: [free, paid], model: paid, reply: '"Name the session."' });
+  const { emit, streamed, titles } = zenHarness({ reply: '"Name the session."' });
   emit("session_start", { reason: "startup" });
   emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(streamed.at(-1)?.provider, "b");
+  assert.equal(streamed.at(-1)?.provider, "opencode-free");
   assert.equal(titles.at(-1), "◍ Name the session");
 
-  const renamed = harness({ models: [free], model: free, reply: "ignored" });
+  const renamed = zenHarness({ reply: "ignored" });
   renamed.emit("session_start", { reason: "startup" });
   renamed.emit("before_agent_start", { messageType: "user", prompt: "first prompt" });
   renamed.pi.setSessionName("my session");
@@ -211,8 +280,7 @@ test("promptText reads typed prompts and extension messages", () => {
 });
 
 test("a relay turn titles the session even though it never emits an input event", async () => {
-  const free = model("a", "free", 0, 0);
-  const { emit, streamed, titles } = harness({ models: [free], model: free, reply: "Die Wurzel des Titels" });
+  const { emit, streamed, titles } = zenHarness({ reply: "Die Wurzel des Titels" });
   emit("session_start", { reason: "startup" });
   // pi starts a relay or extension turn straight from sendMessage(..., { triggerTurn: true }).
   emit("before_agent_start", { messageType: "custom", message: { content: "[relay from planner] fix the title" } });
@@ -226,8 +294,7 @@ test("a relay turn titles the session even though it never emits an input event"
 });
 
 test("the topic request turns reasoning off so the reply holds text", async () => {
-  const free = model("a", "free", 0, 0);
-  const { emit, streamed } = harness({ models: [free], model: free, reply: "Name" });
+  const { emit, streamed } = zenHarness({ reply: "Name" });
   emit("session_start", { reason: "startup" });
   emit("before_agent_start", { messageType: "user", prompt: "first prompt" });
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -252,12 +319,11 @@ test("firstUserPrompt takes the first user turn or extension message in history"
 });
 
 test("a resumed session titles itself from the history before any turn", async () => {
-  const free = model("a", "free", 0, 0);
   const history = [
     { type: "message", message: { role: "user", content: "why does the title stay stuck" } },
     { type: "message", message: { role: "assistant", content: [{ type: "text", text: "because" }] } },
   ];
-  const { emit, streamed, titles } = harness({ models: [free], model: free, reply: "Stuck Terminal Title", history });
+  const { emit, streamed, titles } = zenHarness({ reply: "Stuck Terminal Title", history });
   emit("session_start", { reason: "resume" });
   // Seeded right away, before pi starts a run.
   assert.equal(titles.at(-1), "◍ why does the title stay stuck");
@@ -267,9 +333,8 @@ test("a resumed session titles itself from the history before any turn", async (
 });
 
 test("a resumed session with a name keeps the name and skips the topic call", async () => {
-  const free = model("a", "free", 0, 0);
   const history = [{ type: "message", message: { role: "user", content: "old prompt" } }];
-  const { emit, streamed, titles } = harness({ name: "my session", models: [free], model: free, history });
+  const { emit, streamed, titles } = zenHarness({ name: "my session", history });
   emit("session_start", { reason: "resume" });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(titles.at(-1), "◍ my session");
@@ -314,4 +379,282 @@ test("the title shows tool timer while a tool runs and reverts when done", () =>
     timers.restore();
     mock.timers.reset();
   }
+});
+
+// The report: the title was named once from the first prompt and never re-derived.
+test("the title text follows the latest turn, not the first prompt", async () => {
+  const { emit, streamed, titles } = zenHarness({ replies: ["First Topic", "Second Topic"] });
+  emit("session_start", { reason: "startup" });
+
+  emit("before_agent_start", { messageType: "user", prompt: "first prompt" });
+  emit("agent_start");
+  assert.equal(titles.at(-1), "◴ first prompt", "the prompt shows until its topic lands");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(titles.at(-1), "◴ First Topic");
+  emit("agent_settled", { aborted: false });
+  assert.equal(titles.at(-1), "◍ First Topic");
+
+  emit("before_agent_start", { messageType: "user", prompt: "second prompt" });
+  emit("agent_start");
+  assert.equal(titles.at(-1), "◴ First Topic", "the old topic holds until the new one lands");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(titles.at(-1), "◴ Second Topic");
+  emit("agent_settled", { aborted: false });
+  assert.equal(titles.at(-1), "◍ Second Topic");
+  assert.equal(streamed.length, 2, "one topic call per prompt");
+});
+
+test("an auto-retry of the same prompt keeps the topic it already has", async () => {
+  const { emit, streamed, titles } = zenHarness({ replies: ["Retried Topic"] });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "same prompt" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  emit("agent_settled", { aborted: false });
+  emit("before_agent_start", { messageType: "user", prompt: "same prompt" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 1, "a retry is the same prompt, not a new one");
+  assert.equal(titles.at(-1), "◴ Retried Topic");
+});
+
+test("the topic request carries the current title, so a follow-up keeps the subject", async () => {
+  const { emit, requests } = zenHarness({ replies: ["First Topic", "First Topic"] });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "first prompt" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  emit("before_agent_start", { messageType: "user", prompt: "and the second one please" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(requests.length, 2);
+  // The first prompt has no title yet, so it goes in bare.
+  assert.equal(requests[0].messages[0].content, "first prompt");
+  assert.ok(requests[1].messages[0].content.startsWith("Current title: First Topic\n"), requests[1].messages[0].content);
+  assert.ok(requests[1].messages[0].content.includes("Latest message: and the second one please"));
+  assert.ok(requests[1].messages[0].content.includes("does not change the subject"));
+  // The model answered with the title it already had, which is the wanted answer here.
+  assert.ok(requests[1].systemPrompt.includes("answer with that title unchanged"));
+});
+
+test("a short follow-up keeps the topic instead of spending a request on it", async () => {
+  const { emit, streamed, titles } = zenHarness({ replies: ["Fix Terminal Title", "Faster Spinner"] });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  emit("agent_settled", { aborted: false });
+  assert.equal(titles.at(-1), "◍ Fix Terminal Title");
+
+  // A new subject does re-title, so the follow-ups below are tested against a fresh topic.
+  emit("before_agent_start", { messageType: "user", prompt: "now make the spinner faster" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  emit("agent_settled", { aborted: false });
+  assert.equal(titles.at(-1), "◍ Faster Spinner");
+  assert.equal(streamed.length, 2);
+
+  for (const followUp of ["yes", "continue", "B?"]) {
+    emit("before_agent_start", { messageType: "user", prompt: followUp });
+    emit("agent_start");
+    assert.equal(titles.at(-1), "◴ Faster Spinner", `${followUp} keeps the topic`);
+    emit("agent_settled", { aborted: false });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 2, "three follow-ups cost no topic calls");
+  assert.equal(titles.at(-1), "◍ Faster Spinner");
+});
+
+test("a short first prompt still gets a topic, since the raw prompt would be the title", async () => {
+  const { emit, streamed, titles } = zenHarness({ reply: "Bare Yes" });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "yes" });
+  emit("agent_start");
+  assert.equal(titles.at(-1), "◴ yes");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 1);
+  assert.equal(titles.at(-1), "◴ Bare Yes");
+});
+
+// A title is never worth a paid call: on any other provider the first prompt is the title.
+test("a paid session model gets no title call, and the first prompt stays the title", async () => {
+  const free = model("a", "free", 0, 0);
+  const paid = model("b", "paid", 5, 15);
+  const { emit, streamed, titles } = harness({ models: [free, paid], model: paid, reply: "Never Spent" });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 0, "no request, so no cost");
+  assert.equal(titles.at(-1), "◴ please fix the terminal title", "the first prompt is the title");
+  emit("agent_settled", { aborted: false });
+  assert.equal(titles.at(-1), "◍ please fix the terminal title");
+
+  // A later turn does not re-title the session, so the first prompt keeps standing.
+  emit("before_agent_start", { messageType: "user", prompt: "a completely different subject entirely" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 0);
+  assert.equal(titles.at(-1), "◴ please fix the terminal title", "the first prompt, not the latest");
+  emit("agent_settled", { aborted: false });
+  assert.equal(titles.at(-1), "◍ please fix the terminal title");
+});
+
+test("a resumed paid session shows the first prompt from its history, with no call", async () => {
+  const paid = model("b", "paid", 5, 15);
+  const history = [
+    { type: "message", message: { role: "user", content: "why does the title stay stuck" } },
+    { type: "message", message: { role: "user", content: "and now something else" } },
+  ];
+  const { emit, streamed, titles } = harness({ models: [paid], model: paid, history });
+  emit("session_start", { reason: "resume" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 0, "a resume spends nothing either");
+  assert.equal(titles.at(-1), "◍ why does the title stay stuck", "the first prompt in the history");
+});
+
+test("terminal-title.model sends the topic call to the named model", async () => {
+  const free = model("a", "free", 0, 0);
+  const paid = model("b", "paid", 5, 15);
+  lib.config.model = "a/free";
+  try {
+    const { emit, streamed, titles } = harness({ models: [free, paid], model: paid, reply: "Named Model Title" });
+    emit("session_start", { reason: "startup" });
+    emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(streamed.length, 1, "the named model answers, so there is no retry");
+    assert.equal(streamed[0], free);
+    assert.equal(titles.at(-1), "◍ Named Model Title");
+  } finally {
+    lib.config.model = "";
+  }
+});
+
+test("an unknown model name on a paid provider calls nothing, like no name at all", async () => {
+  const free = model("a", "free", 0, 0);
+  const paid = model("b", "paid", 5, 15);
+  lib.config.model = "a/gone";
+  try {
+    const { emit, streamed, titles } = harness({ models: [free, paid], model: paid, reply: "Never Spent" });
+    emit("session_start", { reason: "startup" });
+    emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(streamed.length, 0, "an unknown name is not a reason to spend the session model");
+    assert.equal(titles.at(-1), "◍ please fix the terminal title");
+  } finally {
+    lib.config.model = "";
+  }
+});
+
+test("an unknown model name on opencode-free still titles from the free catalog", async () => {
+  lib.config.model = "opencode-free/gone";
+  try {
+    const { emit, streamed, titles } = zenHarness({ reply: "Catalog Title" });
+    emit("session_start", { reason: "startup" });
+    emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(streamed.map((m) => m.id), ["title"], "the free catalog, not the unknown name");
+    assert.equal(titles.at(-1), "◍ Catalog Title");
+  } finally {
+    lib.config.model = "";
+  }
+});
+
+test("an explicit model that answers nothing keeps the current title, with no retry", async () => {
+  const free = model("a", "free", 0, 0);
+  const paid = model("b", "paid", 5, 15);
+  lib.config.model = "a/free";
+  try {
+    const { emit, streamed, titles } = harness({
+      models: [free, paid],
+      model: paid,
+      fail: ["a/free"],
+      replies: ["Never Used"],
+    });
+    emit("session_start", { reason: "startup" });
+    emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+    emit("agent_start");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(streamed.length, 1, "the named model is the only attempt");
+    assert.equal(streamed[0], free);
+    assert.equal(titles.at(-1), "◴ please fix the terminal title", "the raw prompt is all that is left");
+  } finally {
+    lib.config.model = "";
+  }
+});
+
+test("on opencode-free a failing model moves to the next in the catalog", async () => {
+  const chat = model("opencode-free", "big-pickle", 0, 0);
+  const next = model("opencode-free", "iceman-free", 0, 0);
+  const { emit, streamed, titles } = harness({
+    models: [chat, next],
+    model: chat,
+    fail: ["opencode-free/big-pickle"],
+    replies: ["Rotated Title"],
+  });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(streamed.map((m) => m.id), ["iceman-free"]);
+  assert.equal(titles.at(-1), "◍ Rotated Title");
+});
+
+test("without an override a failed call keeps the title the session already has", async () => {
+  const { emit, streamed, titles } = zenHarness({ replies: ["First Title", "Never"] });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "first prompt" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  emit("agent_settled", { aborted: false });
+  assert.equal(titles.at(-1), "◍ First Title");
+
+  const failing = zenHarness({ fail: ["opencode-free/title"], replies: ["Never"] });
+  failing.emit("session_start", { reason: "startup" });
+  failing.emit("before_agent_start", { messageType: "user", prompt: "a second subject entirely" });
+  failing.emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(failing.streamed.length, 1, "no override means no second attempt");
+  assert.equal(failing.titles.at(-1), "◴ a second subject entirely", "the raw prompt is all that is left");
+  assert.equal(streamed.length, 1);
+});
+
+// Point 8: the title call rides the session's provider identity but under a key of its own, so a
+// rotation drops it together with the session's entry (opencode-free.ts:599-617 keys the map on
+// whatever string it is handed, and rotateZenSessions clears the whole map).
+test("the topic call carries the session's routing id under a key of its own", async () => {
+  const { emit, streamed } = zenHarness({ reply: "Routed Title", sessionId: "sess-42" });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.at(-1)?.requestOptions?.sessionId, "sess-42:title");
+  assert.notEqual(streamed.at(-1)?.requestOptions?.sessionId, "sess-42", "never the session's own key");
+});
+
+test("no session id means no routing id, not a suffixed empty one", async () => {
+  const { emit, streamed } = zenHarness({ reply: "Routed Title", sessionId: null });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 1, "the title is still generated");
+  assert.equal(streamed.at(-1)?.requestOptions?.sessionId, undefined);
+});
+
+// Point 7: a failed title waits for the next turn instead of hammering the provider.
+test("a failed title is not retried for the same prompt, but a new prompt tries again", async () => {
+  const { emit, streamed, titles } = zenHarness({ fail: ["opencode-free/title"], replies: ["Never"] });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "a prompt that cannot be titled" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 1);
+
+  // The same prompt arrives again (an auto-retry): no second call, no storm.
+  emit("before_agent_start", { messageType: "user", prompt: "a prompt that cannot be titled" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 1, "the same prompt is not tried twice");
+  assert.equal(titles.at(-1), "◴ a prompt that cannot be titled");
+
+  // A new turn asks again.
+  emit("before_agent_start", { messageType: "user", prompt: "a different prompt entirely" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 2, "a new turn gets its own attempt");
 });

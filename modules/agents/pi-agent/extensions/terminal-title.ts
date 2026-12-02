@@ -13,16 +13,26 @@ const TICK_MS = 250;
 const MAX_CHARS = 80;
 const PROMPT_CHARS = 2000;
 const TOPIC_TOKENS = 256;
-const TOPIC_TRIES = 2;
+// A reply like "yes" or "continue" is a follow-up, so it keeps the title the session already has.
+const MIN_PROMPT_CHARS = 12;
 const TOPIC_SYSTEM =
-  "Title the user's request in 3 to 6 words. Answer with the title only, no quotes and no final punctuation.";
+  "Title the conversation in 3 to 6 words. Answer with the title only, no quotes and no final punctuation." +
+  " When the latest message only continues the current title's subject, answer with that title unchanged.";
+
+// The `terminal-title.model` option: empty titles with the session's own model, "provider/id"
+// names another one. Tests set it through `lib.config`.
+const MODEL_RAW = "@model@";
+const MODEL = MODEL_RAW.startsWith("@") ? "" : MODEL_RAW;
+const config = { model: MODEL };
+// free-models.ts owns this id; importing it would ship the catalog code with every title.
+const FREE_PROVIDER = "opencode-free";
 
 type TextBlock = { type: string; text?: string };
 type Content = string | readonly TextBlock[] | undefined;
 type StartEvent = { messageType?: string; prompt?: string; message?: { content?: Content } };
 // Session entries: a user turn is `message`, a relay or extension message is `custom_message`.
 type HistoryEntry = { type?: string; message?: { role?: string; content?: Content }; content?: Content };
-type Costed = { provider: string; id: string; cost: { input: number; output: number }; reasoning?: boolean };
+type Ref = { provider: string; id: string };
 
 function clip(text: string, max = MAX_CHARS): string {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -43,22 +53,51 @@ function normalizeTopic(raw: string): string | undefined {
   return text ? clip(text) : undefined;
 }
 
-// Cost 0 means free, then models that do not think, then provider and id.
-function costOrder(a: Costed, b: Costed): number {
-  return (
-    a.cost.input + a.cost.output - (b.cost.input + b.cost.output) ||
-    Number(a.reasoning === true) - Number(b.reasoning === true) ||
-    a.provider.localeCompare(b.provider) ||
-    a.id.localeCompare(b.id)
-  );
+// The current title rides along with the latest message, so a follow-up keeps the subject
+// instead of titling "yes" on its own.
+function topicRequest(prompt: string, current: string | undefined): string {
+  const latest = prompt.slice(0, PROMPT_CHARS);
+  if (!current) return latest;
+  return [
+    `Current title: ${current}`,
+    `Latest message: ${latest}`,
+    "",
+    "Title the conversation as it stands now. Keep the current title if the latest message does not change the subject.",
+  ].join("\n");
 }
 
-// The topic sees the user's first prompt, so it never leaves the provider the user chose.
-// Free models belong to other providers and can keep what they are sent.
-function topicModels(models: readonly Costed[], current?: Costed): Costed[] {
-  if (!current) return [];
-  const same = models.filter((model) => model.provider === current.provider);
-  return same.length > 0 ? [...same].sort(costOrder).slice(0, TOPIC_TRIES) : [current];
+// pi spells a model "provider/id", the pair settings.json keeps in defaultProvider/defaultModel.
+function modelRef(ref: string): Ref | undefined {
+  const text = ref.trim();
+  const cut = text.indexOf("/");
+  if (cut <= 0 || cut === text.length - 1) return undefined;
+  return { provider: text.slice(0, cut), id: text.slice(cut + 1) };
+}
+
+function resolveModel(registry: any, ref: string): Ref | undefined {
+  const named = modelRef(ref);
+  if (!named) return undefined;
+  try {
+    const found = registry?.find?.(named.provider, named.id);
+    if (found) return found;
+  } catch {}
+  const known: Ref[] = [...(registry?.getAvailable?.() ?? []), ...(registry?.getAll?.() ?? [])];
+  return known.find((model) => model.provider === named.provider && model.id === named.id);
+}
+
+// A title is worth a provider call only when it costs nothing or the user asked for one: an explicit
+// `terminal-title.model` is the one model tried, and an unknown name falls through to the rules
+// below. Otherwise only opencode-free titles a session, over its catalog minus the model being
+// chatted with, since its limits are per model. Anywhere else nothing is called and the first
+// prompt is the title.
+function topicModels(session: Ref | undefined, registry: any, override: string): Ref[] {
+  const named = override ? resolveModel(registry, override) : undefined;
+  if (named) return [named];
+  if (!session || session.provider !== FREE_PROVIDER) return [];
+  const catalog: Ref[] = (registry?.getAvailable?.() ?? []).filter(
+    (model: Ref) => model.provider === FREE_PROVIDER && model.id !== session.id,
+  );
+  return catalog;
 }
 
 function textOf(content: readonly TextBlock[]): string {
@@ -99,7 +138,19 @@ function compose(glyph: string, title: string, timer?: string): string {
   return `${prefix}${text}${suffix}`.trim();
 }
 
-export const lib = { clip, compose, firstUserPrompt, normalizeTopic, promptText, textOf, topicModels };
+export const lib = {
+  clip,
+  compose,
+  config,
+  firstUserPrompt,
+  modelRef,
+  normalizeTopic,
+  promptText,
+  resolveModel,
+  textOf,
+  topicModels,
+  topicRequest,
+};
 
 export default function terminalTitle(pi: ExtensionAPI) {
   let ctx: any;
@@ -107,21 +158,40 @@ export default function terminalTitle(pi: ExtensionAPI) {
   let prompts = 0;
   let tick = 0;
   let firstPrompt = "";
+  // The latest turn's prompt, the fallback title only until the session has its first topic.
+  let turnPrompt = "";
   let topic: string | undefined;
+  // The prompt the current topic came from, and the one a request is in flight for.
+  let topicPrompt = "";
+  let pendingPrompt = "";
   // Bumps per session so a slow topic from a previous session cannot land in this one.
   let generation = 0;
+  // The prompt whose title request failed, so the same prompt is not tried again.
+  let failedPrompt = "";
   // The spinner needs a timer; an idle title only changes on events.
   let timer: ReturnType<typeof setInterval> | undefined;
   let shown: string | undefined;
 
   const working = () => running && prompts === 0;
 
+  // opencode-free keys its per-session identity on this string, so the suffix gives the title
+  // call a key of its own that still rotates with the session (opencode-free.ts:601-617).
+  function sessionId(): string | undefined {
+    try {
+      const id = ctx?.sessionManager?.getSessionId?.();
+      return id ? `${id}:title` : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   function title(): string {
     let name: string | undefined;
     try {
       name = pi.getSessionName();
     } catch {}
-    return clip(name || topic || firstPrompt || "pi");
+    // The last topic stays until a new one lands, so a raw prompt only shows before the first topic.
+    return clip(name || topic || turnPrompt || firstPrompt || "pi");
   }
 
   // pi's own title writer is blanked at build time, so this is the only caller of setTitle.
@@ -171,43 +241,67 @@ export default function terminalTitle(pi: ExtensionAPI) {
     prompts = 0;
     tick = 0;
     firstPrompt = "";
+    turnPrompt = "";
     topic = undefined;
+    topicPrompt = "";
+    pendingPrompt = "";
+    failedPrompt = "";
     shown = undefined;
     runningTools.clear();
     generation++;
   }
 
+  // The models a title may spend, empty when none may be spent.
+  const titleModels = () => topicModels(ctx?.model, ctx?.modelRegistry, config.model);
+
   // A user session name wins over the generated topic, so skip the request entirely.
-  function titleTopic(prompt: string) {
+  function titleTopic(prompt: string, models: Ref[]) {
+    // A failed prompt waits for the next turn instead of retrying the same one.
+    if (!prompt || !models.length || prompt === topicPrompt || prompt === pendingPrompt || prompt === failedPrompt)
+      return;
     try {
       if (pi.getSessionName()) return;
     } catch {}
-    void generateTopic(prompt, generation);
+    // A short follow-up keeps the current topic; with no topic yet the request still runs.
+    if (topic && prompt.length < MIN_PROMPT_CHARS) return;
+    pendingPrompt = prompt;
+    void generateTopic(prompt, models, generation);
   }
 
-  async function generateTopic(prompt: string, gen: number) {
+  async function generateTopic(prompt: string, models: Ref[], gen: number) {
     try {
-      const models = topicModels(ctx?.modelRegistry?.getAvailable?.() ?? [], ctx?.model);
       for (const model of models) {
         const stream = ctx.modelRegistry.streamSimple(
           model,
           {
             systemPrompt: TOPIC_SYSTEM,
-            messages: [{ role: "user", content: prompt.slice(0, PROMPT_CHARS), timestamp: Date.now() }],
+            messages: [{ role: "user", content: topicRequest(prompt, topic), timestamp: Date.now() }],
           },
-          // A thinking model can spend a small budget on reasoning and return no text at all.
-          { maxTokens: TOPIC_TOKENS, reasoning: "off" },
+          {
+            // A thinking model can spend a small budget on reasoning and return no text at all.
+            maxTokens: TOPIC_TOKENS,
+            reasoning: "off",
+            // A key of the session's own, so the call shares the session's provider identity
+            // and rolls with it instead of showing up as a second, stable client.
+            sessionId: sessionId(),
+          },
         );
         const reply = await stream.result();
         if (gen !== generation) return;
         const generated = reply.stopReason === "error" ? undefined : normalizeTopic(textOf(reply.content));
         if (!generated) continue;
         topic = generated;
+        topicPrompt = prompt;
         render();
         return;
       }
+      // Every candidate failed: the current title stands until the next turn asks again.
+      if (gen === generation) failedPrompt = prompt;
     } catch {
-      // The first prompt is the fallback title.
+      // The prompt itself is the fallback title.
+      if (gen === generation) failedPrompt = prompt;
+    } finally {
+      if (gen === generation) pendingPrompt = "";
     }
   }
 
@@ -219,9 +313,10 @@ export default function terminalTitle(pi: ExtensionAPI) {
     } catch {
       firstPrompt = "";
     }
+    turnPrompt = firstPrompt;
     sync();
     // The resumed title is the old prompt, so it gets the same topic call as a first turn.
-    if (ctx.mode === "tui" && firstPrompt) titleTopic(firstPrompt);
+    if (ctx.mode === "tui" && firstPrompt) titleTopic(firstPrompt, titleModels());
   });
 
   pi.on("session_info_changed", (_event, context) => {
@@ -268,14 +363,23 @@ export default function terminalTitle(pi: ExtensionAPI) {
   });
 
   // A relay or extension turn starts a run without an input event, so the run start is the hook.
+  // Every turn re-derives the title while a title model is there to spend, so it never stands on the
+  // session's first prompt; with none, the first prompt stays the title for the whole session.
   pi.on("before_agent_start", (event, context) => {
     ctx = context;
     // The title is terminal-only, so no provider call in print, json or rpc mode.
-    if (ctx.mode !== "tui" || firstPrompt) return;
+    if (ctx.mode !== "tui") return;
     const prompt = promptText(event).trim();
     if (!prompt) return;
-    firstPrompt = prompt;
-    titleTopic(prompt);
+    firstPrompt ||= prompt;
+    const models = titleModels();
+    if (!models.length) {
+      // Nothing to spend on a title: the first prompt is the title, shown as soon as it is known.
+      sync();
+      return;
+    }
+    turnPrompt = prompt;
+    titleTopic(prompt, models);
   });
 
   pi.on("session_shutdown", (event) => {
