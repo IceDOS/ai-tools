@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -245,6 +246,29 @@ def test_relay_env_mints_fresh_id_even_with_env(monkeypatch):
     res = al.relay_env({"relayIds": True})
     assert res["AGENT_RELAY_ID"] != "parent"
     assert re.fullmatch(r"[0-9a-f]{5}", res["AGENT_RELAY_ID"])
+
+
+def test_relay_env_keeps_a_preassigned_id():
+    # agent-relay's spawn passes the ID it wrote into the pending group entry; minting a new one
+    # would leave the spawned agent in no group at all.
+    env = al.relay_env({"relayIds": True}, environ={"AGENT_RELAY_PREASSIGN": "abc12", "AGENT_RELAY_ID": "abc12"})
+    assert env == {"AGENT_RELAY_ID": "abc12"}
+
+
+def test_relay_env_ignores_preassign_when_relay_ids_are_off():
+    assert al.relay_env({"relayIds": False}, environ={"AGENT_RELAY_PREASSIGN": "abc12"}) == {}
+
+
+def test_main_keeps_preassigned_id_and_drops_the_marker(tmp_path, monkeypatch):
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps({"relayIds": True, "agents": {"claude": {"command": ["claude"]}}}))
+    monkeypatch.setenv("AGENT_RELAY_PREASSIGN", "abc12")
+    monkeypatch.delenv("AGENT_RELAY_ID", raising=False)
+    with mock.patch.object(al.os, "execvp") as execvp:
+        al.main(["--config", str(cfg), "--agent", "claude", "--auto-account", "--", "hi"])
+    assert os.environ["AGENT_RELAY_ID"] == "abc12"
+    assert "AGENT_RELAY_PREASSIGN" not in os.environ
+    assert execvp.call_args[0][1] == ["claude", "hi"]
 
 
 def test_launch_skips_banner_on_resume(tmp_path, capsys):

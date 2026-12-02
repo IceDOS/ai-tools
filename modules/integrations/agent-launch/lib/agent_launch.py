@@ -144,10 +144,14 @@ def is_resume(args: list[str]) -> bool:
     return any(a in RESUME_FLAGS or a.startswith(RESUME_PREFIXES) for a in args)
 
 
-def relay_env(cfg: dict, gen=None) -> dict:
+def relay_env(cfg: dict, gen=None, environ=None) -> dict:
     """AGENT_RELAY_ID for agent-relay, so the ID is known before the agent starts."""
     if not cfg.get("relayIds"):
         return {}
+    # spawn preassigns the ID (tmux -e) and marks it; a plain inherited one is the parent's.
+    preassigned = (os.environ if environ is None else environ).get("AGENT_RELAY_PREASSIGN", "")
+    if preassigned:
+        return {"AGENT_RELAY_ID": preassigned}
     return {"AGENT_RELAY_ID": (gen or (lambda: secrets.token_hex(3)[:5]))()}
 
 
@@ -182,6 +186,8 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(relay_title(name, rid) + f"relay ID {rid}\n")
         sys.stdout.flush()
     os.environ.update(env)
+    # The marker is for this launch only: the agent's own launches must mint their own IDs.
+    os.environ.pop("AGENT_RELAY_PREASSIGN", None)
     os.execvp(cmd[0], cmd)
 
 

@@ -59,6 +59,8 @@
             export PATH=${
               lib.makeBinPath ([ pkgs.fzf ] ++ lib.optional aiAccountsOn aiAccountPkg)
             }"''${PATH:+:$PATH}"
+            # agent-relay's spawn reads this instead of parsing the --config flag out of this script.
+            export AGENT_LAUNCH_CONFIG=${launcherConfig}
             exec ${pkgs.python3Minimal}/bin/python3 ${./lib/agent_launch.py} --config ${launcherConfig} "$@"
           '';
 
