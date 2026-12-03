@@ -864,3 +864,36 @@ test("group routes call real core once A7 lands, and say pending before", async 
     await run.close();
   }
 });
+
+// ---- uploads ----
+
+test("upload stores the file under the state dir and serves images inline, others as downloads", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay);
+  const origin = { origin: `http://127.0.0.1:${run.port}`, "content-type": "application/octet-stream" };
+  try {
+    const img = JSON.parse((await request(run.port, { method: "POST", path: "/api/upload?name=../../a%20b.png", headers: origin, body: "PNGDATA" })).body);
+    assert.equal(img.ok, true);
+    assert.equal(img.name, "a b.png");
+    assert.equal(img.image, true);
+    assert.ok(img.path.startsWith(path.join(relay.stateDir, "uploads") + path.sep));
+    assert.equal(fs.readFileSync(img.path, "utf8"), "PNGDATA");
+    const got = await request(run.port, { path: img.url });
+    assert.equal(got.status, 200);
+    assert.equal(got.headers["content-type"], "image/png");
+    assert.equal(got.body, "PNGDATA");
+
+    const svg = JSON.parse((await request(run.port, { method: "POST", path: "/api/upload?name=x.svg", headers: origin, body: "<svg/>" })).body);
+    assert.equal(svg.image, false);
+    const dl = await request(run.port, { path: svg.url });
+    assert.equal(dl.headers["content-type"], "application/octet-stream");
+    assert.match(String(dl.headers["content-disposition"]), /^attachment/);
+
+    assert.equal((await request(run.port, { method: "POST", path: "/api/upload?name=e.txt", headers: origin, body: "" })).status, 400);
+    assert.equal((await request(run.port, { path: "/api/uploads/zz/..%2Fsecret" })).status, 404);
+    const evil = await request(run.port, { method: "POST", path: "/api/upload?name=a.txt", headers: { ...origin, origin: "http://evil.example" }, body: "x" });
+    assert.equal(evil.status, 403);
+  } finally {
+    await run.close();
+  }
+});

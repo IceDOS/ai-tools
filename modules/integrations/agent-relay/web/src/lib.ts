@@ -24,3 +24,29 @@ export function dmQuery(humanId: string, ids: string[]): string[] {
 export function channelKey(gid: string, name: string): string {
   return `${gid}#${name}`;
 }
+
+// An attachment rides in the message text as one line holding its absolute path, so agents read it directly.
+const ATTACH_RE = /^\[(image|file): (\/.*\/uploads\/([0-9a-f]{16})\/([^/\]]+))\]$/;
+
+export function attachLine(kind: "image" | "file", path: string): string {
+  return `[${kind}: ${path}]`;
+}
+
+export type TextPart = { text: string } | { image: boolean; name: string; url: string };
+
+export function splitAttachments(text: string): TextPart[] {
+  const parts: TextPart[] = [];
+  let buf: string[] = [];
+  for (const line of text.split("\n")) {
+    const m = line.match(ATTACH_RE);
+    if (!m) {
+      buf.push(line);
+      continue;
+    }
+    if (buf.join("\n").trim()) parts.push({ text: buf.join("\n").trim() });
+    buf = [];
+    parts.push({ image: m[1] === "image", name: m[4], url: `/api/uploads/${m[3]}/${encodeURIComponent(m[4])}` });
+  }
+  if (buf.join("\n").trim()) parts.push({ text: buf.join("\n").trim() });
+  return parts;
+}

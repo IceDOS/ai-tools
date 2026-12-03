@@ -116,6 +116,22 @@ const DM_ID_RE = /^[0-9a-f]{5}$/;
 // Spawn is a trust boundary: the agent name and the prompt are bounded here, not only in spawn.ts.
 const AGENT_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
 const MAX_PROMPT = 8000;
+const MAX_UPLOAD = 25 << 20;
+const UPLOAD_DIR_RE = /^[0-9a-f]{16}$/;
+// Only raster images render inline; anything else (svg included) downloads, so it cannot run script.
+const INLINE_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+};
+
+// Agents read the file by this name, so keep it plain: no dirs, no leading dot, bounded length.
+export function uploadName(raw: string): string {
+  const base = path.basename(raw.replace(/\\/g, "/")).replace(/[^\w.\- ]+/g, "_").trim().slice(-100);
+  return !base || base.startsWith(".") ? `file${base}` : base;
+}
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -644,6 +660,9 @@ export class WebServer {
       if (req.method === "GET" && p === "/api/history") return this.json(res, 200, this.historyQuery(url));
       if (req.method === "GET" && p === "/api/events") return this.sse(req, res);
       if (req.method === "POST" && p === "/api/send") return this.json(res, 200, this.sendQuery(await this.body(req)));
+      if (req.method === "POST" && p === "/api/upload") return this.json(res, 200, await this.upload(req, url));
+      const up = p.match(/^\/api\/uploads\/([^/]+)\/([^/]+)$/);
+      if (up && (req.method === "GET" || req.method === "HEAD")) return this.serveUpload(req, res, up[1], decodeURIComponent(up[2]));
       if (req.method === "POST" && p === "/api/channels") return this.json(res, 200, this.createChannel(await this.body(req)));
       const mem = p.match(/^\/api\/channels\/([^/]+)\/([^/]+)\/members$/);
       if (mem && req.method === "POST") {
@@ -708,6 +727,64 @@ export class WebServer {
     if (!text.trim()) throw new HttpError(400, "text is required");
     const result = this.send(group, to, text);
     return { ok: true, ...result };
+  }
+
+  private uploadsDir(): string {
+    return path.join(this.relay.stateDir, "uploads");
+  }
+
+  // The body is the raw file; the browser's Origin header already passed the same-origin guard.
+  private async upload(req: http.IncomingMessage, url: URL) {
+    const name = uploadName(url.searchParams.get("name") ?? "");
+    let size = 0;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      size += (chunk as Buffer).length;
+      if (size > MAX_UPLOAD) throw new HttpError(413, `file is larger than ${MAX_UPLOAD >> 20} MiB`);
+      chunks.push(chunk as Buffer);
+    }
+    if (!size) throw new HttpError(400, "file is empty");
+    this.pruneUploads();
+    const id = crypto.randomBytes(8).toString("hex");
+    const dir = path.join(this.uploadsDir(), id);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, Buffer.concat(chunks), { mode: 0o600 });
+    const image = path.extname(name).toLowerCase() in INLINE_TYPES;
+    return { ok: true, path: file, url: `/api/uploads/${id}/${encodeURIComponent(name)}`, name, size, image };
+  }
+
+  // Uploads live as long as the history that mentions them.
+  private pruneUploads(): void {
+    const root = this.uploadsDir();
+    const cutoff = Date.now() - this.relay.historyDays * 86_400_000;
+    let dirs: string[];
+    try {
+      dirs = fs.readdirSync(root);
+    } catch {
+      return;
+    }
+    for (const d of dirs) {
+      const dir = path.join(root, d);
+      try {
+        if (UPLOAD_DIR_RE.test(d) && fs.statSync(dir).mtimeMs < cutoff) fs.rmSync(dir, { recursive: true, force: true });
+      } catch {}
+    }
+  }
+
+  private serveUpload(req: http.IncomingMessage, res: http.ServerResponse, id: string, name: string): void {
+    if (!UPLOAD_DIR_RE.test(id) || uploadName(name) !== name) throw new HttpError(404, "no such upload");
+    const file = path.join(this.uploadsDir(), id, name);
+    if (!isFile(file)) throw new HttpError(404, "no such upload");
+    const type = INLINE_TYPES[path.extname(name).toLowerCase()];
+    res.writeHead(200, {
+      "content-type": type ?? "application/octet-stream",
+      "content-disposition": `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "content-security-policy": "sandbox; default-src 'none'",
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, max-age=86400",
+    });
+    res.end(req.method === "HEAD" ? undefined : fs.readFileSync(file));
   }
 
   private createChannel(body: Record<string, unknown>) {

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Item } from "../api";
-import { clock } from "../lib";
+import { clock, splitAttachments } from "../lib";
 import { Pin } from "./Pin";
 import Receipts from "./Receipts";
 
@@ -41,7 +41,19 @@ function Bubble({
             mine ? "bg-accent text-accent-foreground" : "bg-surface text-surface-foreground"
           }`}
         >
-          {item.text}
+          {splitAttachments(item.text).map((part, i) =>
+            "text" in part ? (
+              <div key={i}>{part.text}</div>
+            ) : part.image ? (
+              <a key={i} href={part.url} target="_blank" rel="noreferrer" className="my-1 block">
+                <img src={part.url} alt={part.name} loading="lazy" className="max-h-64 max-w-full rounded-lg" />
+              </a>
+            ) : (
+              <a key={i} href={part.url} download={part.name} className="my-1 block underline">
+                📎 {part.name}
+              </a>
+            ),
+          )}
         </div>
         {item.receipts && <Receipts receipts={item.receipts.filter((r) => r.id !== humanId)} nameOf={nameOf} mine={mine} />}
       </div>
