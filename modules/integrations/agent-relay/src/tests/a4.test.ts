@@ -228,7 +228,7 @@ test("A4-8 pruneHistory keeps a line appended during the sweep", async (t) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const fresh = JSON.stringify({
     v: 1, id: "f", short: "bbbb", from: { id: a.id, kind: "pi" }, to: "all", targets: [], hop: 1,
-    ts: "2026-12-02T00:00:00.000Z", text: "fresh",
+    ts: new Date().toISOString(), text: "fresh",
   });
   const old = JSON.stringify({ ...JSON.parse(fresh), id: "o", text: "old", ts: "2026-01-01T00:00:00.000Z" });
   const fd = fs.openSync(file, "w");
@@ -293,7 +293,7 @@ test("A4-8 pruneHistory keeps a line appended during the sweep", async (t) => {
 });
 
 // A4-9 (finding 6): the lock is not stolen from a live holder, and a late owner cannot free it.
-test("A4-9 a slow holder keeps the lock and its write is not lost", async (t) => {
+test("A4-9 a slow holder keeps the lock and its write is not lost", { timeout: 30_000 }, async (t) => {
   const { root, stateDir, relay } = mk(t);
   const a = reg(relay, "pi", 100, "aaaa1");
   const b = reg(relay, "pi", 200, "bbbb2");

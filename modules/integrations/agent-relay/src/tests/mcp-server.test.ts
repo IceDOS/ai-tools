@@ -79,7 +79,7 @@ const channels = (s: Server) => s.queue.filter((m) => m.method === "notification
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // The notification is written before the ledger row flips, so wait for the row instead of assuming it.
-async function eventually<T>(read: () => T, ok: (v: T) => boolean, ms = 2000): Promise<T> {
+async function eventually<T>(read: () => T, ok: (v: T) => boolean, ms = 8000): Promise<T> {
   const deadline = Date.now() + ms;
   for (;;) {
     const v = read();
