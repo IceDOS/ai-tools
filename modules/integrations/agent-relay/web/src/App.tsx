@@ -135,7 +135,7 @@ function agentMember(id: string, group: GroupsResponse["groups"][number] | undef
 }
 
 export default function App() {
-  const { theme, toggle } = useTheme();
+  const { theme, toggle, system } = useTheme();
   const { rev, connected, bump } = useLive();
   const [data, setData] = useState<GroupsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -487,6 +487,11 @@ export default function App() {
                 <span>
                   {connected ? "live" : "reconnecting"} · :{data.server.port}
                 </span>
+                {system ? (
+                  <span className="ml-auto" title="Colors follow the system theme (stylix)">
+                    system theme
+                  </span>
+                ) : (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -496,6 +501,7 @@ export default function App() {
                 >
                   {theme === "dark" ? "\u2600\uFE0E" : "\u263E"}
                 </Button>
+                )}
               </>
             }
           />

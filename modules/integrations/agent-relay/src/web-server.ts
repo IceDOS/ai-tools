@@ -153,12 +153,27 @@ function arg(argv: string[], name: string): string | undefined {
   return argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : "true";
 }
 
-function configuredPort(env: NodeJS.ProcessEnv): number {
-  const fromEnv = Number(env.AGENT_RELAY_WEB_PORT);
-  if (Number.isInteger(fromEnv) && fromEnv > 0) return fromEnv;
+function readUserConfig(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> | undefined {
   const base = env.XDG_CONFIG_HOME ?? path.join(env.HOME ?? "", ".config");
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(base, "agent-relay", "config.json"), "utf8"));
+    return isObject(cfg) ? cfg : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The system theme (stylix) the Nix module writes; null keeps the UI's own light/dark toggle.
+export function readTheme(env: NodeJS.ProcessEnv = process.env): unknown {
+  const theme = readUserConfig(env)?.theme;
+  return isObject(theme) && isObject(theme.colors) ? theme : null;
+}
+
+function configuredPort(env: NodeJS.ProcessEnv): number {
+  const fromEnv = Number(env.AGENT_RELAY_WEB_PORT);
+  if (Number.isInteger(fromEnv) && fromEnv > 0) return fromEnv;
+  try {
+    const cfg = readUserConfig(env) as { web?: { port?: unknown } } | undefined;
     const port = Number(cfg?.web?.port);
     if (Number.isInteger(port) && port > 0) return port;
   } catch {}
@@ -622,6 +637,7 @@ export class WebServer {
       }
       if (req.method === "GET" && p === "/api/health") return this.json(res, 200, { ok: true, ...this.serverInfo() });
       if (req.method === "GET" && p === "/api/groups") return this.json(res, 200, this.groupsPayload());
+      if (req.method === "GET" && p === "/api/theme") return this.json(res, 200, { theme: readTheme() });
       if (req.method === "POST" && p === "/api/groups") return this.json(res, 200, this.createGroup(await this.body(req)));
       if (req.method === "GET" && p === "/api/spawn-options") return this.json(res, 200, this.spawnOptionsPayload());
       if (req.method === "POST" && p === "/api/spawn") return this.json(res, 200, this.spawnAgent(await this.body(req)));

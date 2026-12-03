@@ -137,10 +137,25 @@
                 ...
               }:
               {
-                xdg.configFile."agent-relay/config.json".text = builtins.toJSON {
-                  inherit (cfg) hopLimit historyDays;
-                  web.port = cfg.web.port;
-                };
+                xdg.configFile."agent-relay/config.json".text = builtins.toJSON (
+                  {
+                    inherit (cfg) hopLimit historyDays;
+                    web.port = cfg.web.port;
+                  }
+                  # The web UI follows stylix like GTK and Qt do; without it the UI keeps its own toggle.
+                  // optionalAttrs ((config.stylix.enable or false) && config.lib ? stylix) {
+                    theme = {
+                      inherit (config.stylix) polarity;
+                      colors = lib.genAttrs (map (n: "base0${n}") (lib.stringToCharacters "0123456789ABCDEF")) (
+                        n: "#${config.lib.stylix.colors.${n}}"
+                      );
+                      fonts = {
+                        sans = config.stylix.fonts.sansSerif.name;
+                        mono = config.stylix.fonts.monospace.name;
+                      };
+                    };
+                  }
+                );
 
                 home.sessionVariables = lib.mkMerge [
                   (mkIf (!cfg.statusSegment) { ALIMIT_RELAY_SEGMENT = "0"; })

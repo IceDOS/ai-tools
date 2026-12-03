@@ -12,8 +12,9 @@ function Face({ id, name, read }: { id: string; name: string | null; read: boole
     // The opaque backing keeps the translucent tint from showing the face underneath.
     <span className="-ml-0.5 rounded-full bg-background ring-2 ring-background first:ml-0">
       <span
+        style={read ? tint(id) : undefined}
         className={`flex size-5 items-center justify-center rounded-full text-[9px] font-semibold uppercase ${
-          read ? tint(id) : "border border-dashed border-muted text-muted"
+          read ? "" : "border border-dashed border-muted text-muted"
         }`}
       >
         {(name || id).slice(0, 2)}

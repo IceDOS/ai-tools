@@ -14,3 +14,25 @@ body,
   scrollbar-width: thin;
   scrollbar-color: var(--color-separator) transparent;
 }
+
+/* Agent pin colors; a system theme (stylix) overrides them with base08-base0F. */
+:root {
+  --pin-0: #0369a1;
+  --pin-1: #047857;
+  --pin-2: #b45309;
+  --pin-3: #be123c;
+  --pin-4: #6d28d9;
+  --pin-5: #0f766e;
+  --pin-6: #c2410c;
+  --pin-7: #a21caf;
+}
+.dark {
+  --pin-0: #7dd3fc;
+  --pin-1: #6ee7b7;
+  --pin-2: #fcd34d;
+  --pin-3: #fda4af;
+  --pin-4: #c4b5fd;
+  --pin-5: #5eead4;
+  --pin-6: #fdba74;
+  --pin-7: #f0abfc;
+}
