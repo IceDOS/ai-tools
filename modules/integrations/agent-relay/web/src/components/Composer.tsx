@@ -97,7 +97,7 @@ export default function Composer({
           {uploading > 0 && <span className="px-2 py-1 text-xs text-muted">Uploading {uploading}…</span>}
         </div>
       )}
-      <div className="flex items-end gap-2">
+      <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2">
         <input
           ref={picker}
           type="file"
@@ -113,7 +113,7 @@ export default function Composer({
         </Button>
         <TextArea
           rows={2}
-          className="flex-1 resize-none"
+          className="w-full resize-none"
           placeholder={placeholder}
           aria-label={placeholder}
           value={text}
@@ -135,12 +135,12 @@ export default function Composer({
         <Button variant="primary" onPress={() => void submit()} isDisabled={!ready}>
           {sending ? "Sending" : "Send"}
         </Button>
+        {error ? (
+          <p className="col-start-2 mt-1 text-[11px] text-danger">{error}</p>
+        ) : (
+          <p className="col-start-2 mt-1 text-[11px] text-muted">Enter sends · Shift+Enter for a new line · paste or drop files to attach</p>
+        )}
       </div>
-      {error ? (
-        <p className="mt-1 text-[11px] text-danger">{error}</p>
-      ) : (
-        <p className="mt-1 text-[11px] text-muted">Enter sends · Shift+Enter for a new line · paste or drop files to attach</p>
-      )}
     </div>
   );
 }
