@@ -23,7 +23,7 @@ function clocked(limits?: Partial<Limits>) {
 }
 
 test("TOOLS names and required args match the spec", () => {
-  assert.deepEqual(TOOLS.map((t) => t.name), ["relay_send", "relay_link", "relay_peers", "relay_channel", "relay_group", "relay_status"]);
+  assert.deepEqual(TOOLS.map((t) => t.name), ["relay_send", "relay_link", "relay_peers", "relay_channel", "relay_group", "relay_status", "relay_rename"]);
   assert.deepEqual(TOOLS[0].inputSchema.required, ["to", "text"]);
   assert.deepEqual(TOOLS[1].inputSchema.required, ["peer"]);
   assert.deepEqual(TOOLS[3].inputSchema.required, ["action"]);
@@ -107,4 +107,25 @@ test("bad arguments and unknown tools throw RelayError", () => {
   assert.throws(() => runTool(relay, a.id, 10, "relay_send", { to: 3 }), RelayError);
   assert.throws(() => runTool(relay, a.id, 10, "relay_send", { to: "x", text: "y", cancels: 7 }), RelayError);
   assert.throws(() => runTool(relay, a.id, 10, "nope", {}), RelayError);
+});
+
+test("relay_rename sets a role name, refuses clashes in a shared group and hex-like names", () => {
+  const { relay, a, b } = clocked();
+  assert.match(runTool(relay, a.id, 10, "relay_rename", { name: "Planner" }), /"Planner"/);
+  assert.equal(relay.get(a.id)?.name, "Planner");
+  assert.throws(() => runTool(relay, b.id, 10, "relay_rename", { name: "planner" }), /taken/);
+  assert.throws(() => runTool(relay, b.id, 10, "relay_rename", { name: "abc" }), RelayError);
+  assert.throws(() => runTool(relay, b.id, 10, "relay_rename", { name: "human" }), /reserved/);
+  assert.equal(relay.match("planner", relay.sessions())[0]?.id, a.id);
+});
+
+test("receipts follow each recipient's copy from queued to delivered", () => {
+  const { relay, a, b, c } = clocked();
+  relay.send(a.id, "#all", "hello all", 10);
+  const [line] = relay.history(relay.get(a.id)!.groups![0], { channel: "all" }).filter((l) => "text" in l) as any[];
+  const before = relay.receipts([line])[0];
+  assert.deepEqual(before.map((r) => r.state).sort(), ["queued", "queued"]);
+  relay.delivered(relay.pending(b.id)[0]);
+  const after = Object.fromEntries(relay.receipts([line])[0].map((r) => [r.id, r.state]));
+  assert.deepEqual(after, { [b.id]: "delivered", [c.id]: "queued" });
 });

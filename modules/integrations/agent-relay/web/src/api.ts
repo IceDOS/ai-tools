@@ -15,6 +15,8 @@ export interface ChannelInfo {
   group: string;
   members: string[];
   banned: string[];
+  // Messages in the channel (capped at 1000); missing for the synthesized #all of an empty group.
+  count?: number;
 }
 
 export interface GoneInfo {
@@ -105,6 +107,8 @@ export interface MessageItem {
   targets?: string[];
   inReplyTo?: string;
   state?: string;
+  // Per recipient, from the sender's ledger; missing once the ledger forgets the message.
+  receipts?: { id: string; state: "queued" | "delivered" | "read" | "superseded" | "withheld"; at?: string }[];
 }
 
 export interface EventItem {

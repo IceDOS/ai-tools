@@ -18,15 +18,19 @@ import Sidebar from "./components/Sidebar";
 import MessagePane from "./components/MessagePane";
 import MemberList from "./components/MemberList";
 import Composer from "./components/Composer";
+import { Pin } from "./components/Pin";
 import { AddMemberDialog, ConfirmDialog, NewChannelDialog, NewGroupDialog, RenameGroupDialog, SpawnDialog } from "./components/dialogs";
-import { dmQuery, threadKey } from "./lib";
+import { channelKey, dmQuery, threadKey } from "./lib";
 import { useTheme } from "./theme";
 
 export type View =
   | { gid: string; kind: "channel"; name: string }
   | { gid: string; kind: "dm"; ids: string[] };
 
-const SEEN_KEY = "agent-relay.web.seen";
+// Message count per thread or channel when the user last saw it; v1 held timestamps.
+const SEEN_KEY = "agent-relay.web.seen.v2";
+// Away after this long without input, even with the tab focused.
+const IDLE_MS = 60_000;
 // Attach commands for agents this browser spawned, so the command survives a reload.
 const ATTACH_KEY = "agent-relay.web.attach";
 
@@ -39,13 +43,61 @@ function readAttach(): Record<string, string> {
   }
 }
 
-function readSeen(): Record<string, string> {
+// null means this browser never stored counts: the first payload becomes the baseline.
+function readSeen(): Record<string, number> | null {
   try {
-    const raw = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}");
-    return raw && typeof raw === "object" ? (raw as Record<string, string>) : {};
+    const raw = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "null");
+    return raw && typeof raw === "object" ? (raw as Record<string, number>) : null;
   } catch {
-    return {};
+    return null;
   }
+}
+
+function saveSeen(seen: Record<string, number>): void {
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+  } catch {}
+}
+
+// Present means the tab is visible and focused and the user gave input within IDLE_MS.
+function useActive(): boolean {
+  const here = () => document.visibilityState === "visible" && document.hasFocus();
+  const [active, setActive] = useState(here);
+  useEffect(() => {
+    let timer: number | undefined;
+    const away = () => {
+      window.clearTimeout(timer);
+      setActive(false);
+    };
+    const poke = () => {
+      if (!here()) return away();
+      setActive(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(away, IDLE_MS);
+    };
+    const events = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart", "focus"];
+    for (const e of events) window.addEventListener(e, poke, { passive: true });
+    window.addEventListener("blur", away);
+    document.addEventListener("visibilitychange", poke);
+    poke();
+    return () => {
+      window.clearTimeout(timer);
+      for (const e of events) window.removeEventListener(e, poke);
+      window.removeEventListener("blur", away);
+      document.removeEventListener("visibilitychange", poke);
+    };
+  }, []);
+  return active;
+}
+
+// Every thread and channel the payload knows, keyed like seen, with its message count.
+function counts(data: GroupsResponse): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const g of data.groups) {
+    for (const t of g.threads) out[threadKey(g.id, t.participants)] = t.count;
+    for (const c of g.channels) if (c.count !== undefined) out[channelKey(g.id, c.name)] = c.count;
+  }
+  return out;
 }
 
 function useLive(): { rev: number; connected: boolean; bump: () => void } {
@@ -100,7 +152,9 @@ export default function App() {
   const [addFor, setAddFor] = useState<string | null>(null);
   const [spawnOptions, setSpawnOptions] = useState<SpawnOptionsResponse | null>(null);
   const [attaches, setAttaches] = useState<Record<string, string>>(readAttach);
-  const [seen, setSeen] = useState<Record<string, string>>(readSeen);
+  const [seen, setSeen] = useState<Record<string, number> | null>(readSeen);
+  const [atBottom, setAtBottom] = useState(true);
+  const active = useActive();
 
   useEffect(() => {
     let stale = false;
@@ -158,18 +212,36 @@ export default function App() {
     };
   }, [data, view, rev]);
 
-  // A dot means "changed since you last looked"; the stamp is client-side only.
+  const all = useMemo(() => (data ? counts(data) : {}), [data]);
+  const viewKey = !view ? null : view.kind === "channel" ? channelKey(view.gid, view.name) : threadKey(view.gid, view.ids);
+
+  // First run baselines everything; after that a missing key is a new thread, unread from its first message.
   useEffect(() => {
-    if (!view || view.kind !== "dm") return;
-    const key = threadKey(view.gid, view.ids);
-    setSeen((prev) => {
-      const next = { ...prev, [key]: new Date().toISOString() };
-      try {
-        localStorage.setItem(SEEN_KEY, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  }, [view, rev]);
+    if (!data || seen) return;
+    setSeen(all);
+    saveSeen(all);
+  }, [data, seen, all]);
+
+  // Only a present user scrolled to the bottom reads the open view; idle or scrolled up leaves it pending.
+  useEffect(() => {
+    if (!seen || !viewKey || !active || !atBottom) return;
+    const n = all[viewKey] ?? 0;
+    if (seen[viewKey] === n) return;
+    const next = { ...seen, [viewKey]: n };
+    setSeen(next);
+    saveSeen(next);
+  }, [seen, viewKey, active, atBottom, all]);
+
+  // History pruning can shrink a count below the stored one; that is zero unread, not negative.
+  const unread = useMemo(() => {
+    const out = new Map<string, number>();
+    if (!seen) return out;
+    for (const [key, n] of Object.entries(all)) {
+      const u = n - (seen[key] ?? 0);
+      if (u > 0) out.set(key, u);
+    }
+    return out;
+  }, [all, seen]);
 
   const group = useMemo(() => data?.groups.find((g) => g.id === view?.gid), [data, view]);
 
@@ -200,18 +272,6 @@ export default function App() {
     const channel = group.channels.find((c) => c.name === view.name);
     return group.members.filter((m) => m.alive && m.kind !== "human" && !channel?.members.includes(m.id));
   }, [group, view]);
-
-  // A thread you have never opened is not "unread"; only a newer line than your last visit is.
-  const unread = useMemo(() => {
-    const out = new Set<string>();
-    for (const g of data?.groups ?? []) {
-      for (const t of g.threads) {
-        const at = seen[threadKey(g.id, t.participants)];
-        if (at && t.last && t.last > at) out.add(threadKey(g.id, t.participants));
-      }
-    }
-    return out;
-  }, [data, seen]);
 
   const items = useMemo(() => {
     const merged = [...history, ...sent.filter((s) => !history.some((h) => h.id === s.id))];
@@ -373,19 +433,38 @@ export default function App() {
     [newChannelFor],
   );
 
-  const name = (id: string) => agentMember(id, group).name || id;
+  const nameOf = (id: string) => agentMember(id, group).name;
+  const name = (id: string) => nameOf(id) || id;
+  // A lone id is the user's own thread; two or more ids are agents talking to each other.
+  const withYou = view?.kind === "dm" && view.ids.length === 1;
   const title = !view
     ? "agent-relay"
     : view.kind === "channel"
       ? `#${view.name}`
-      : view.ids.length === 1
-        ? `you ↔ ${name(view.ids[0])}`
+      : withYou
+        ? `You ↔ ${name(view.ids[0])}`
         : view.ids.map(name).join(" ↔ ");
+  const total = viewKey ? all[viewKey] : undefined;
   const subtitle = group
-    ? view?.kind === "dm"
-      ? `direct message · ${view.ids.map((id) => `${name(id)} ${agentMember(id, group).alive ? "live" : "gone"}`).join(" · ")}`
-      : `${group.id} · ${members.filter((m) => m.alive).length} live`
+    ? (total !== undefined ? `${total} message${total === 1 ? "" : "s"} · ` : "") +
+      (view?.kind === "dm"
+      ? `${withYou ? "Direct message with you" : "Between agents"} · ${view.ids.map((id) => `${name(id)} ${agentMember(id, group).alive ? "live" : "gone"}`).join(" · ")}`
+      : `${group.name || group.id} · ${members.filter((m) => m.alive).length} live`)
     : "";
+  const heading =
+    view?.kind === "dm" ? (
+      <span className="flex items-center gap-1.5">
+        {withYou && <Pin id={data?.server.humanId ?? "human"} human />}
+        {view.ids.map((id, i) => (
+          <span key={id} className="flex items-center gap-1.5">
+            {(i > 0 || withYou) && <span className="text-sm text-muted">↔</span>}
+            <Pin id={id} name={nameOf(id)} />
+          </span>
+        ))}
+      </span>
+    ) : (
+      title
+    );
 
   return (
     <div className="flex h-full flex-col">
@@ -402,6 +481,23 @@ export default function App() {
             onSpawn={setSpawnFor}
             onRenameGroup={setRenameTarget}
             onDeleteGroup={setDeleteTarget}
+            footer={
+              <>
+                <span className={`size-2 rounded-full ${connected ? "bg-success" : "bg-muted"}`} aria-hidden />
+                <span>
+                  {connected ? "live" : "reconnecting"} · :{data.server.port}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto h-6 min-w-0 px-2"
+                  aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+                  onPress={toggle}
+                >
+                  {theme === "dark" ? "\u2600\uFE0E" : "\u263E"}
+                </Button>
+              </>
+            }
           />
         ) : (
           <aside className="w-72 shrink-0 border-r border-separator bg-surface" />
@@ -409,19 +505,15 @@ export default function App() {
         <main className="flex min-w-0 flex-1 flex-col">
           <header className="flex items-center gap-3 border-b border-separator px-4 py-3">
             <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold">{title}</h1>
+              <h1 className="truncate text-base font-semibold">{heading}</h1>
               <p className="truncate text-[11px] text-muted">{subtitle}</p>
             </div>
             <div className="ml-auto flex items-center gap-2">
-              <span className={`size-2 rounded-full ${connected ? "bg-success" : "bg-muted"}`} title={connected ? "live" : "reconnecting"} />
               {data?.server.pending.includes("createChannel") && (
                 <Chip size="sm" variant="soft" color="warning">
                   channels pending
                 </Chip>
               )}
-              <Button size="sm" variant="tertiary" onPress={toggle}>
-                {theme === "dark" ? "Light" : "Dark"}
-              </Button>
             </div>
           </header>
           {notice && (
@@ -436,8 +528,13 @@ export default function App() {
           )}
           {data && (
             <MessagePane
+              key={viewKey ?? ""}
               items={items}
+              follow={active}
+              unread={viewKey ? (unread.get(viewKey) ?? 0) : 0}
+              onBottom={setAtBottom}
               humanId={data.server.humanId}
+              nameOf={nameOf}
               emptyHint="No messages yet. Say hello."
               footer={
                 <Composer

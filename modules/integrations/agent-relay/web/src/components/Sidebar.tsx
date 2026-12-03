@@ -1,12 +1,8 @@
-import { Avatar, Button } from "@heroui/react";
+import { Button } from "@heroui/react";
 import type { GroupInfo, GroupsResponse, Member, ThreadInfo } from "../api";
-import { kindColor, threadKey } from "../lib";
+import { channelKey, threadKey } from "../lib";
 import type { View } from "../App";
-
-function initials(m: { id: string; name?: string | null }): string {
-  const text = m.name?.trim() || m.id;
-  return text.slice(0, 2).toUpperCase();
-}
+import { Menu, Pin } from "./Pin";
 
 function Row({
   active,
@@ -26,8 +22,8 @@ function Row({
       type="button"
       title={title}
       onClick={onClick}
-      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors ${
-        active ? "bg-accent text-accent-foreground" : "hover:bg-default-hover"
+      className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm transition-colors ${
+        active ? "bg-default font-medium" : "hover:bg-default-hover"
       } ${dim && !active ? "opacity-45" : ""}`}
     >
       {children}
@@ -40,11 +36,22 @@ function Dot({ alive, paused }: { alive: boolean; paused: boolean }) {
   return <span className={`size-1.5 shrink-0 rounded-full ${color}`} aria-hidden />;
 }
 
+function Unread({ n }: { n: number }) {
+  if (n <= 0) return null;
+  return (
+    <span className="min-w-4 rounded-full bg-accent px-1.5 text-center text-[10px] font-semibold leading-4 text-accent-foreground" aria-label={`${n} unread`}>
+      {n}
+    </span>
+  );
+}
+
+function Heading({ children }: { children: React.ReactNode }) {
+  return <div className="px-2 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">{children}</div>;
+}
+
 // Names come from the live sessions first, then the gone log; an unknown id stands for itself.
-function label(group: GroupInfo, id: string): string {
-  const live = group.members.find((m) => m.id === id);
-  if (live) return live.name || id;
-  return group.gone.find((g) => g.id === id)?.name || id;
+function label(group: GroupInfo, id: string): string | null {
+  return group.members.find((m) => m.id === id)?.name || group.gone.find((g) => g.id === id)?.name || null;
 }
 
 function state(group: GroupInfo, ids: string[]): { alive: boolean; paused: boolean } {
@@ -52,52 +59,38 @@ function state(group: GroupInfo, ids: string[]): { alive: boolean; paused: boole
   return { alive: found.some((m) => m.alive), paused: found.some((m) => m.paused) };
 }
 
-function AgentRow({
-  member,
-  active,
-  onClick,
-}: {
-  member: Member;
-  active: boolean;
-  onClick: () => void;
-}) {
+function Pins({ group, ids }: { group: GroupInfo; ids: string[] }) {
   return (
-    <Row active={active} onClick={onClick} dim={!member.alive} title={member.cwd ?? undefined}>
-      <Avatar size="sm" color={kindColor(member.kind)} className="size-5 shrink-0">
-        <Avatar.Fallback>{initials(member)}</Avatar.Fallback>
-      </Avatar>
-      <span className="min-w-0 flex-1 truncate">{member.name || member.id}</span>
-      <span className={`text-[10px] ${active ? "opacity-80" : "text-muted"}`}>{member.kind}</span>
-      <Dot alive={member.alive} paused={member.paused} />
-    </Row>
+    <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" title={ids.map((id) => label(group, id) || id).join(" ↔ ")}>
+      {ids.slice(0, ids.length > 3 ? 2 : 3).map((id, i) => (
+        <span key={id} className="flex shrink-0 items-center gap-1">
+          {i > 0 && <span className="text-[10px] text-muted">↔</span>}
+          <Pin id={id} name={label(group, id)} />
+        </span>
+      ))}
+      {ids.length > 3 && <span className="text-[11px] text-muted">+{ids.length - 2}</span>}
+    </span>
   );
 }
 
-// One dm file the group has, named by who is in it: "you <-> X" or "X <-> Y <-> Z".
 function ThreadRow({
   group,
-  thread,
+  ids,
   active,
   unread,
   onClick,
 }: {
   group: GroupInfo;
-  thread: ThreadInfo;
+  ids: string[];
   active: boolean;
-  unread: boolean;
+  unread: number;
   onClick: () => void;
 }) {
-  const names = thread.participants.map((id) => label(group, id));
-  const text = (thread.human ? ["you", ...names] : names).join(" ↔ ");
-  const { alive, paused } = state(group, thread.participants);
+  const { alive, paused } = state(group, ids);
   return (
-    <Row active={active} onClick={onClick} dim={!alive} title={`${thread.count} messages`}>
-      <Avatar size="sm" className="size-5 shrink-0" color={thread.human ? "accent" : "default"}>
-        <Avatar.Fallback>{(thread.human ? "you" : names[0] ?? "?").slice(0, 2).toUpperCase()}</Avatar.Fallback>
-      </Avatar>
-      <span className="min-w-0 flex-1 truncate">{text}</span>
-      {unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label="unread" />}
-      <span className={`text-[10px] ${active ? "opacity-80" : "text-muted"}`}>{thread.count}</span>
+    <Row active={active} onClick={onClick} dim={!alive} >
+      <Pins group={group} ids={ids} />
+      <Unread n={unread} />
       <Dot alive={alive} paused={paused} />
     </Row>
   );
@@ -113,16 +106,18 @@ export default function Sidebar({
   onSpawn,
   onRenameGroup,
   onDeleteGroup,
+  footer,
 }: {
   data: GroupsResponse;
   view: View | null;
-  unread: Set<string>;
+  unread: Map<string, number>;
   onSelect: (v: View) => void;
   onNewChannel: (gid: string) => void;
   onNewGroup: () => void;
   onSpawn: (gid: string) => void;
   onRenameGroup: (group: GroupInfo) => void;
   onDeleteGroup: (group: GroupInfo) => void;
+  footer: React.ReactNode;
 }) {
   const channelsPending = data.server.pending.includes("createChannel");
   const liveCount = (g: GroupInfo) => g.members.filter((m) => m.alive && m.kind !== "human").length;
@@ -132,87 +127,66 @@ export default function Sidebar({
     .sort((a, b) => liveCount(b) - liveCount(a) || (a.name ?? a.id).localeCompare(b.name ?? b.id));
   const dmActive = (gid: string, ids: string[]) =>
     view?.gid === gid && view.kind === "dm" && view.ids.join("-") === [...ids].sort().join("-");
+  const thread = (group: GroupInfo, t: ThreadInfo) => (
+    <ThreadRow
+      key={threadKey(group.id, t.participants)}
+      group={group}
+      ids={t.participants}
+      active={dmActive(group.id, t.participants)}
+      unread={unread.get(threadKey(group.id, t.participants)) ?? 0}
+      onClick={() => onSelect({ gid: group.id, kind: "dm", ids: t.participants })}
+    />
+  );
   return (
-    <aside className="flex h-full w-72 shrink-0 flex-col border-r border-separator bg-surface">
-      <div className="flex items-center gap-2 border-b border-separator px-4 py-3">
+    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-separator bg-surface">
+      <div className="flex items-center gap-2 px-4 py-3">
         <span className="size-2.5 rounded-full bg-accent" aria-hidden />
         <span className="font-semibold tracking-tight">agent-relay</span>
-        <Button
-          size="sm"
-          variant="tertiary"
-          className="ml-auto h-6 min-w-0 px-2 text-[11px]"
-          onPress={onNewGroup}
-          aria-label="New group"
-        >
-          + group
+        <Button size="sm" variant="ghost" className="ml-auto h-6 min-w-0 px-2 text-xs" onPress={onNewGroup}>
+          + Group
         </Button>
-        <span className="text-xs text-muted">:{data.server.port}</span>
       </div>
-      <div className="flex-1 space-y-5 overflow-y-auto px-2 py-3">
+      <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-3">
         {data.groups.length === 0 && (
-          <p className="px-2 text-xs text-muted">
-            No groups yet. Create one with + group, or link two agents to start one.
-          </p>
+          <p className="px-2 text-xs text-muted">No groups yet. Create one with + Group, or link two agents to start one.</p>
         )}
         {groups.map((group: GroupInfo) => {
           const live = group.members.filter((m) => m.kind !== "human" && m.alive);
-          const threads = group.threads;
+          const mine = group.threads.filter((t) => t.human);
+          const theirs = group.threads.filter((t) => !t.human);
           // Agents with no thread yet still need a way to start one.
-          const fresh = live.filter((m) => !threads.some((t) => t.human && t.participants.includes(m.id)));
+          const fresh = live.filter((m) => !mine.some((t) => t.participants.includes(m.id)));
+          const channels = group.channels.some((c) => c.name === "all")
+            ? group.channels
+            : // An explicit group can be empty, and core then has no #all yet: still show one.
+              [{ name: "all", group: group.id, members: group.members.map((m) => m.id), banned: [] }, ...group.channels];
           return (
-            <section key={group.id} className="space-y-0.5">
-              <header className="flex items-baseline gap-1 px-2 pb-0.5">
-                <span className="min-w-0 flex-1 truncate text-[11px] font-medium uppercase tracking-wider text-muted">
+            <section key={group.id} className="rounded-lg border border-separator/60 p-1">
+              <header className="flex items-center gap-1 px-2 py-1">
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={group.id}>
                   {group.name || group.id}
-                  <span className="normal-case"> · {live.length} live</span>
-                  {live.length === 0 && group.explicit && <span className="normal-case"> · empty</span>}
                 </span>
-                {group.name && <span className="shrink-0 text-[10px] text-muted">{group.id}</span>}
+                <span className="text-[11px] text-muted">{live.length ? `${live.length} live` : "empty"}</span>
+                <Menu
+                  label={`${group.name || group.id} actions`}
+                  items={[
+                    { id: "spawn", label: "Spawn agent" },
+                    { id: "channel", label: "New channel", disabled: channelsPending },
+                    { id: "rename", label: "Rename" },
+                    { id: "delete", label: "Delete group", danger: true },
+                  ]}
+                  onAction={(a) =>
+                    a === "spawn"
+                      ? onSpawn(group.id)
+                      : a === "channel"
+                        ? onNewChannel(group.id)
+                        : a === "rename"
+                          ? onRenameGroup(group)
+                          : onDeleteGroup(group)
+                  }
+                />
               </header>
-              <div className="flex flex-wrap gap-1 px-2 pb-1.5">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-5 min-w-0 px-1.5 text-[10px] text-muted"
-                  onPress={() => onSpawn(group.id)}
-                  aria-label={`Spawn an agent into ${group.name || group.id}`}
-                >
-                  spawn
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-5 min-w-0 px-1.5 text-[10px] text-muted"
-                  isDisabled={channelsPending}
-                  onPress={() => onNewChannel(group.id)}
-                  aria-label={`New channel in ${group.name || group.id}`}
-                >
-                  + channel
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-5 min-w-0 px-1.5 text-[10px] text-muted"
-                  onPress={() => onRenameGroup(group)}
-                  aria-label={`Rename ${group.name || group.id}`}
-                >
-                  rename
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-5 min-w-0 px-1.5 text-[10px] text-danger"
-                  onPress={() => onDeleteGroup(group)}
-                  aria-label={`Delete ${group.name || group.id}`}
-                >
-                  delete
-                </Button>
-              </div>
-              {/* An explicit group can be empty, and core then has no #all yet: still show one. */}
-              {(group.channels.some((c) => c.name === "all")
-                ? group.channels
-                : [{ name: "all", group: group.id, members: group.members.map((m) => m.id), banned: [] }, ...group.channels]
-              ).map((channel) => (
+              {channels.map((channel) => (
                 <Row
                   key={channel.name}
                   active={view?.gid === group.id && view.kind === "channel" && view.name === channel.name}
@@ -220,36 +194,28 @@ export default function Sidebar({
                 >
                   <span className="w-3 text-center text-muted">#</span>
                   <span className="flex-1 truncate">{channel.name}</span>
-                  <span className="text-[10px] text-muted">{channel.members.length}</span>
+                  <Unread n={unread.get(channelKey(group.id, channel.name)) ?? 0} />
                 </Row>
               ))}
-              {(threads.length > 0 || fresh.length > 0) && (
-                <div className="px-2 pt-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted">
-                  Direct messages
-                </div>
-              )}
-              {threads.map((thread) => (
+              {(mine.length > 0 || fresh.length > 0) && <Heading>With you</Heading>}
+              {mine.map((t) => thread(group, t))}
+              {fresh.map((m) => (
                 <ThreadRow
-                  key={threadKey(group.id, thread.participants)}
+                  key={m.id}
                   group={group}
-                  thread={thread}
-                  active={dmActive(group.id, thread.participants)}
-                  unread={unread.has(threadKey(group.id, thread.participants))}
-                  onClick={() => onSelect({ gid: group.id, kind: "dm", ids: thread.participants })}
+                  ids={[m.id]}
+                  active={dmActive(group.id, [m.id])}
+                  unread={0}
+                  onClick={() => onSelect({ gid: group.id, kind: "dm", ids: [m.id] })}
                 />
               ))}
-              {fresh.map((member) => (
-                <AgentRow
-                  key={member.id}
-                  member={member}
-                  active={dmActive(group.id, [member.id])}
-                  onClick={() => onSelect({ gid: group.id, kind: "dm", ids: [member.id] })}
-                />
-              ))}
+              {theirs.length > 0 && <Heading>Between agents</Heading>}
+              {theirs.map((t) => thread(group, t))}
             </section>
           );
         })}
       </div>
+      <footer className="flex items-center gap-2 border-t border-separator px-4 py-2 text-xs text-muted">{footer}</footer>
     </aside>
   );
 }

@@ -1,4 +1,4 @@
-import { HUMAN_ID, Relay, RelayError, type ChatThread, type DeleteResult, type Group } from "./core.ts";
+import { HUMAN_ID, Relay, RelayError, type ChatThread, type DeleteResult, type Group, type HistoryMessage, type Receipt } from "./core.ts";
 import { spawn, spawnOptions, type SpawnInput, type SpawnOptions, type SpawnResult } from "./spawn.ts";
 
 const http = process.getBuiltinModule("node:http") as typeof import("node:http");
@@ -213,6 +213,7 @@ export interface MessageItem {
   targets?: string[];
   inReplyTo?: string;
   state?: string;
+  receipts?: Receipt[];
 }
 
 export interface EventItem {
@@ -314,6 +315,9 @@ export class WebServer {
     });
     const list = Array.isArray(res) ? res : isObject(res) && Array.isArray(res.items) ? res.items : [];
     const items = list.map(normalizeHistory).filter((x): x is HistoryItem => !!x);
+    const msgs = items.filter((x): x is MessageItem => x.type === "message" && !!x.targets?.length);
+    const receipts = this.relay.receipts(msgs.map((m) => ({ from: { id: m.from.id }, targets: m.targets!, ts: m.ts }) as HistoryMessage));
+    msgs.forEach((m, i) => (m.receipts = receipts[i]));
     items.sort((a, b) => (a.ts ?? "").localeCompare(b.ts ?? ""));
     return { items: items.slice(-q.limit), source: "core" };
   }
@@ -367,7 +371,11 @@ export class WebServer {
         explicit: explicitGroup(meta),
         emptySince: meta.emptySince ?? null,
         members,
-        channels: this.channels(g.id),
+        // Message count per channel, so the UI can tell unread from its own last-seen count.
+        channels: this.channels(g.id).map((c) => ({
+          ...c,
+          count: this.relay.history(g.id, { channel: c.name, limit: 1000 }).filter((l) => "text" in l).length,
+        })),
         // DMs are global now, so a group lists only threads one of its own agents is in.
         threads: this.threads(g.id).filter((t) => t.participants.some((id) => g.members.includes(id))),
         gone: gone

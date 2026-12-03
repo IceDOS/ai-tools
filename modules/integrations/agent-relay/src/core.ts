@@ -289,6 +289,12 @@ export interface HistoryMessage {
   cancels?: string[];
 }
 
+export interface Receipt {
+  id: string;
+  state: MsgState;
+  at?: string;
+}
+
 export interface HistoryEvent {
   v: 1;
   event: "join" | "leave";
@@ -1051,6 +1057,22 @@ export class Relay {
       this.write(file, next);
       return next;
     });
+  }
+
+  // An agent names itself after its role ("Planner"); names stay unique among the peers it shares a group with.
+  rename(id: string, raw: string): SessionRecord {
+    const name = raw.trim();
+    // A hex-looking name would shadow id prefixes in match().
+    if (!GROUP_NAME_RE.test(name) || GROUP_BAD_RE.test(name) || /^[0-9a-f]{1,5}$/i.test(name)) {
+      throw new RelayError(`invalid name "${raw}": 1-32 letters, digits, spaces or . _ + -, not hex-like`);
+    }
+    if ([...HUMAN_ALIASES, RELAY_ID, ALL].includes(name.toLowerCase())) throw new RelayError(`name "${name}" is reserved`);
+    const mine = new Set(this.groupsOf(id));
+    const clash = this.sessions().find(
+      (s) => s.id !== id && s.name?.toLowerCase() === name.toLowerCase() && this.groupsOf(s.id).some((g) => mine.has(g)),
+    );
+    if (clash) throw new RelayError(`name "${name}" is taken by ${describe(clash)} in a shared group`);
+    return this.update(id, { name });
   }
 
   // Merges into agent instead of replacing it, so a hook's busy flag and a watcher's heartbeat
@@ -2399,6 +2421,37 @@ export class Relay {
     for (const from of fs.readdirSync(this.p("pairs"))) {
       fs.rmSync(this.p("pairs", from, `${id}.json`), { force: true });
     }
+  }
+
+  // Ledger rows carry no history id: each target's copy is its row nearest the line's ts, since copies are written ms apart.
+  // shortcut: ledger rows are pruned a day after settling, so older lines get no receipts; persist them in history if that matters.
+  receipts(lines: Pick<HistoryMessage, "from" | "targets" | "ts">[]): Receipt[][] {
+    const cache = new Map<string, LedgerRow[]>();
+    const rowsOf = (from: string): LedgerRow[] => {
+      let rows = cache.get(from);
+      if (rows) return rows;
+      rows = [];
+      try {
+        for (const f of fs.readdirSync(this.p("outbox", from))) {
+          const row = f.endsWith(".json") ? this.readJson<LedgerRow>(this.p("outbox", from, f)) : undefined;
+          if (row && !row.notice) rows.push(row);
+        }
+      } catch {}
+      cache.set(from, rows);
+      return rows;
+    };
+    return lines.map((line) => {
+      const t = Date.parse(line.ts);
+      return line.targets.flatMap((to) => {
+        let best: LedgerRow | undefined;
+        let gap = 2000;
+        for (const r of rowsOf(line.from.id)) {
+          const d = Math.abs(Date.parse(r.ts) - t);
+          if (r.to === to && d < gap) [best, gap] = [r, d];
+        }
+        return best ? [{ id: to, state: best.state, ...(best.stateAt ? { at: best.stateAt } : {}) }] : [];
+      });
+    });
   }
 
   status(fromId: string, ref?: string): StatusRow[] {

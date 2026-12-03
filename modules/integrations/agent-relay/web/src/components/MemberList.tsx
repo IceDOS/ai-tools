@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Avatar, Button, Chip } from "@heroui/react";
+import { Button } from "@heroui/react";
 import type { Member } from "../api";
-import { baseName, kindColor } from "../lib";
+import { baseName } from "../lib";
+import { Menu, Pin, type MenuEntry } from "./Pin";
 import { ConfirmDialog, CopyField } from "./dialogs";
 
 type Pending = { member: Member; action: "kick" | "ban" | "delete" };
@@ -43,7 +44,7 @@ export default function MemberList({
   };
 
   return (
-    <aside className="flex h-full w-72 shrink-0 flex-col border-l border-separator bg-surface">
+    <aside className="flex h-full w-64 shrink-0 flex-col border-l border-separator bg-surface">
       <header className="flex items-center gap-2 border-b border-separator px-4 py-3">
         <span className="text-[11px] font-medium uppercase tracking-wider text-muted">Members · {members.length}</span>
         <Button
@@ -57,70 +58,38 @@ export default function MemberList({
           add agent
         </Button>
       </header>
-      <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
-        {members.map((member) => (
-          <div key={member.id} className={`space-y-2 rounded-xl p-2 ${member.alive ? "" : "opacity-50"}`}>
-            <div className="flex items-center gap-2">
-              <Avatar size="sm" color={kindColor(member.kind)}>
-                <Avatar.Fallback>{(member.name || member.id).slice(0, 2).toUpperCase()}</Avatar.Fallback>
-              </Avatar>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{member.name || member.id}</div>
-                <div className="truncate text-[11px] text-muted" title={member.cwd ?? undefined}>
-                  {member.id} · {member.kind}
-                  {member.cwd ? ` · ${baseName(member.cwd)}` : ""}
-                </div>
+      <div className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
+        {members.map((member) => {
+          const self = member.id === humanId;
+          const items: MenuEntry[] = member.alive && !self
+            ? [
+                { id: member.paused ? "resume" : "pause", label: member.paused ? "Resume" : "Pause" },
+                { id: "kick", label: channel && channel !== "all" ? "Remove from channel" : "Kick" },
+                member.banned ? { id: "unban", label: "Unban" } : { id: "ban", label: "Ban", danger: true },
+                { id: "delete", label: "Delete", danger: true },
+              ]
+            : member.banned
+              ? [{ id: "unban", label: "Unban" }]
+              : [];
+          const act = (a: string) =>
+            a === "kick" || a === "ban" || a === "delete"
+              ? setConfirm({ member, action: a })
+              : onAction(member, a as "pause" | "resume" | "unban");
+          return (
+            <div key={member.id} className={`space-y-1.5 rounded-md px-2 py-1.5 hover:bg-default-hover ${member.alive ? "" : "opacity-50"}`}>
+              <div className="flex items-center gap-2">
+                <span className={`size-1.5 shrink-0 rounded-full ${!member.alive ? "bg-muted" : member.paused ? "bg-warning" : "bg-success"}`} />
+                <Pin id={member.id} name={member.name} human={self} />
+                <span className="min-w-0 flex-1 truncate text-[11px] text-muted" title={member.cwd ?? undefined}>
+                  {member.name ? `${member.id} · ` : ""}
+                  {!member.alive ? member.reason || "gone" : member.paused ? "paused" : baseName(member.cwd)}
+                </span>
+                {items.length > 0 && <Menu label={`${member.name || member.id} actions`} items={items} onAction={act} />}
               </div>
-              {member.id === humanId && <Chip size="sm" variant="soft" color="accent">you</Chip>}
+              {member.alive && attaches[member.id] && <CopyField text={attaches[member.id]} label="attach" />}
             </div>
-            <div className="flex flex-wrap gap-1">
-              {member.paused ? (
-                <Chip size="sm" variant="soft" color="warning">paused</Chip>
-              ) : null}
-              {!member.alive && (
-                <Chip size="sm" variant="soft" color="default">
-                  {member.reason || "gone"}
-                </Chip>
-              )}
-            </div>
-            {member.alive && attaches[member.id] && <CopyField text={attaches[member.id]} label="attach" />}
-            {member.id === humanId || !member.alive ? (
-              member.banned && (
-                <div className="flex flex-wrap gap-1">
-                  <Button size="sm" variant="tertiary" onPress={() => onAction(member, "unban")}>
-                    Unban
-                  </Button>
-                </div>
-              )
-            ) : (
-              <div className="flex flex-wrap gap-1">
-                <Button
-                  size="sm"
-                  variant="tertiary"
-                  isDisabled={!member.alive}
-                  onPress={() => onAction(member, member.paused ? "resume" : "pause")}
-                >
-                  {member.paused ? "Resume" : "Pause"}
-                </Button>
-                <Button size="sm" variant="tertiary" onPress={() => setConfirm({ member, action: "kick" })}>
-                  {channel && channel !== "all" ? "Remove" : "Kick"}
-                </Button>
-                {member.banned ? (
-                  <Button size="sm" variant="tertiary" onPress={() => onAction(member, "unban")}>
-                    Unban
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="danger-soft" onPress={() => setConfirm({ member, action: "ban" })}>
-                    Ban
-                  </Button>
-                )}
-                <Button size="sm" variant="danger" onPress={() => setConfirm({ member, action: "delete" })}>
-                  Delete
-                </Button>
-              </div>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
       {channel && channel !== "all" && candidates.length > 0 && (
         <div className="space-y-2 border-t border-separator p-3">

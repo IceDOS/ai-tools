@@ -11,7 +11,7 @@ A planner session leads. You do the steps it briefs and report back. The user ca
 
 1. Load any domain skill the planner or the user names, and the project's AGENTS.md or CLAUDE.md.
 2. Send the planner your relay ID if the user asked you to, and say which skills you loaded.
-3. Wait for a brief. Do not start work on your own guess of the goal.
+3. Wait for a brief. When it gives you a role name, call `relay_rename` with it. Do not start work on your own guess of the goal.
 
 ## Taking a step
 

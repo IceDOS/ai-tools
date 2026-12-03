@@ -19,6 +19,7 @@ export const INSTRUCTIONS =
   "The user can post from the web UI; answer the user with relay_send to=\"human\". " +
   "A [relay from relay ...] line says a peer joined or left; nothing to answer. " +
   "Scripts can notify this session with icedos ai relay send, run, or ask; messages starting with [relay from script ...] come from a script, not the user or a peer. " +
+  "Once you know your role in a group, call relay_rename with it (\"Planner\", \"Graphics\"). " +
   "relay_send returns a short message id; relay_status tells you whether a peer's agent actually received it. " +
   "Pass supersedes when a message replaces your own earlier one, cancels when it revokes it, and in_reply_to when answering one; check relay_status instead of resending. " +
   "If a send is withheld, ask the user before retrying.";
@@ -93,6 +94,16 @@ export const TOOLS: ToolDef[] = [
       type: "object",
       properties: { id: { type: "string", description: "Short id or message id; omit to list your last 10 sent messages" } },
       required: [],
+    },
+  },
+  {
+    name: "relay_rename",
+    description:
+      "Set your display name to your role in the group, e.g. \"Planner\" or \"Graphics\". Peers and the user see it instead of your ID and can send to it.",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string", description: "1-32 letters, digits, spaces or . _ + -" } },
+      required: ["name"],
     },
   },
 ];
@@ -254,6 +265,8 @@ export function runTool(relay: Relay, selfId: string, hopLimit: number, name: st
       const rows = relay.status(selfId, typeof args.id === "string" && args.id.trim() ? args.id.trim() : undefined);
       return rows.length ? rows.map(statusLine).join("\n") : "no messages sent yet";
     }
+    case "relay_rename":
+      return `you are now ${describe(relay.rename(selfId, str(args.name, "name")))}`;
     default:
       throw new RelayError(`unknown tool ${name}`);
   }
