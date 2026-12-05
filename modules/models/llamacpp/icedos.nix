@@ -37,6 +37,12 @@
 
       service = mkBoolOption { default = defaults.service; };
 
+      source = {
+        version = mkStrOption { default = defaults.source.version; };
+        hash = mkStrOption { default = defaults.source.hash; };
+        npmDepsHash = mkStrOption { default = defaults.source.npmDepsHash; };
+      };
+
       lifecycle = {
         # Owned here, not by pi-agent, so its conflict with sleepIdleSeconds is asserted in one module.
         enable = mkBoolOption { default = lifecycle.enable; };
@@ -97,6 +103,12 @@
             source = ./config.toml;
             default = settings.model.contextSize;
           } 1 4194304;
+
+          cpuMoe = mkIntBetweenOption {
+            path = "icedos.ai-tools.llamacpp.settings.model.cpuMoe";
+            source = ./config.toml;
+            default = settings.model.cpuMoe;
+          } 0 1024;
 
           maxTokens = mkIntBetweenOption {
             path = "icedos.ai-tools.llamacpp.settings.model.maxTokens";
@@ -169,6 +181,8 @@
           type = mkStrOption { default = settings.spec.type; };
 
           draft = {
+            model = mkStrOption { default = settings.spec.draft.model; };
+
             nMax = mkIntBetweenOption {
               path = "icedos.ai-tools.llamacpp.settings.spec.draft.nMax";
               source = ./config.toml;
@@ -234,7 +248,12 @@
           inherit (config.icedos) users;
 
           cfg = config.icedos.ai-tools.llamacpp;
-          inherit (cfg) patches priorityUsers service;
+          inherit (cfg)
+            patches
+            priorityUsers
+            service
+            source
+            ;
           inherit (cfg.settings) flashAttn gpuLayers threads;
           inherit (cfg.settings.server)
             host
@@ -248,6 +267,7 @@
           cacheTypeK = cfg.settings.cache.typeK;
           cacheTypeV = cfg.settings.cache.typeV;
           contextSize = cfg.settings.model.contextSize;
+          cpuMoe = cfg.settings.model.cpuMoe;
           mmproj = cfg.settings.mmproj.path;
           mmprojOffload = cfg.settings.mmproj.offload;
           model = cfg.settings.model.path;
@@ -256,6 +276,7 @@
           reasoningBudgetDivider = cfg.settings.reasoning.budgetDivider;
           reasoningPreserve = cfg.settings.reasoning.preserve;
           specType = cfg.settings.spec.type;
+          specDraftModel = cfg.settings.spec.draft.model;
           specDraftNMax = cfg.settings.spec.draft.nMax;
           specDraftPMin = cfg.settings.spec.draft.pMin;
           specDraftSampling = cfg.settings.spec.draft.sampling;
@@ -281,12 +302,24 @@
           modelThinkingLevelMap = cfg.settings.model.thinking-level-map;
 
           llamaCpp =
-            if patches == [ ] then
+            if patches == [ ] && source.version == "" then
               pkgs.llama-cpp-vulkan
             else
-              pkgs.llama-cpp-vulkan.overrideAttrs (old: {
-                patches = (old.patches or [ ]) ++ map (p: pkgs.fetchpatch { inherit (p) url hash; }) patches;
-              });
+              pkgs.llama-cpp-vulkan.overrideAttrs (
+                old:
+                {
+                  patches = (old.patches or [ ]) ++ map (p: pkgs.fetchpatch { inherit (p) url hash; }) patches;
+                }
+                // lib.optionalAttrs (source.version != "") {
+                  inherit (source) version npmDepsHash;
+                  src = pkgs.fetchFromGitHub {
+                    owner = "ggml-org";
+                    repo = "llama.cpp";
+                    tag = "v${source.version}";
+                    inherit (source) hash;
+                  };
+                }
+              );
 
           # What a client dials: a wildcard bind is not an address, and IPv6 needs brackets in a URL.
           clientHost =
@@ -416,12 +449,16 @@
               --prio ${toString prio} \
               --prio-batch ${toString prioBatch} \
               --ctx-size ${toString contextSize} \
+              ${lib.optionalString (cpuMoe > 0) "--n-cpu-moe ${toString cpuMoe}"} \
               --reasoning-budget ${
                 toString (lib.max 1 (builtins.floor (contextSize / reasoningBudgetDivider)))
               } \
               ${lib.optionalString (cacheTypeK != "") "--cache-type-k ${lib.escapeShellArg cacheTypeK}"} \
               ${lib.optionalString (cacheTypeV != "") "--cache-type-v ${lib.escapeShellArg cacheTypeV}"} \
               ${lib.optionalString (specType != "") "--spec-type ${lib.escapeShellArg specType}"} \
+              ${
+                lib.optionalString (specDraftModel != "") "--spec-draft-model ${lib.escapeShellArg specDraftModel}"
+              } \
               ${lib.optionalString (specDraftNMax > 0) "--spec-draft-n-max ${toString specDraftNMax}"} \
               ${lib.optionalString (specDraftPMin > 0) "--spec-draft-p-min ${toString specDraftPMin}"} \
               ${

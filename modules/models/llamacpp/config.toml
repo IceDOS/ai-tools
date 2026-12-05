@@ -7,6 +7,13 @@ priorityUsers = []
 
 service = false
 
+# Build a newer llama.cpp release tag than nixpkgs ships; "" keeps the nixpkgs version.
+# Both hashes are required with a version: the source and the web UI npm dependencies.
+[icedos.ai-tools.llamacpp.source]
+version = ""
+hash = ""
+npmDepsHash = ""
+
 # Starts the server when pi-agent uses its model and stops it after `idle` seconds of idle /slots.
 # Needs the pi-agent module and settings.model.path.
 [icedos.ai-tools.llamacpp.lifecycle]
@@ -34,6 +41,9 @@ path = ""
 
 [icedos.ai-tools.llamacpp.settings.model]
 contextSize = 4096
+
+# --n-cpu-moe: keep the MoE experts of the first N layers in RAM; 0 keeps all on the GPU.
+cpuMoe = 0
 
 # Output cap per response.
 maxTokens = 16384
@@ -77,6 +87,8 @@ type = "" # e.g. "ngram-simple"
 # verifies the draft by rejection sampling instead of matching its argmax, which holds acceptance
 # up when sampling above temperature 0; it needs the #27694 patch, and "" leaves the flag off.
 [icedos.ai-tools.llamacpp.settings.spec.draft]
+# Separate draft or MTP head GGUF (-md); "" uses the MTP layers inside the model.
+model = ""
 nMax = 0
 pMin = 0
 sampling = ""
