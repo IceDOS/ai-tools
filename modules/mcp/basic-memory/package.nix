@@ -184,6 +184,8 @@ let
     ];
     # nixpkgs differs from upstream's exact pins.
     pythonRelaxDeps = [
+      # 0.9.1 floor only lifts fastembed's pillow<13 cap; the API used is unchanged.
+      "fastembed"
       "psycopg"
       "pyjwt"
     ];
