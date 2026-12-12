@@ -45,7 +45,7 @@ in
             # (which stops injection), changes it and discards every projection.
             postPatch = ''
               substituteInPlace .pi/extensions/superpowers.ts \
-                --replace-fail 'timestamp: Date.now(),' 'timestamp: 0,' \
+                --replace-fail 'timestamp: bootstrapTimestamp,' 'timestamp: 0,' \
                 --replace-fail 'event.messages.some(messageContainsBootstrap)' \
                   'event.messages.some((m) => (m as { role?: unknown }).role === "user" && messageContainsBootstrap(m))'
             '';
