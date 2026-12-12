@@ -120,7 +120,6 @@ in
           inherit (lib)
             attrNames
             concatStringsSep
-            mapAttrs
             mkDefault
             mkIf
             optional
@@ -136,6 +135,9 @@ in
           };
 
           cfg = config.icedos.ai-tools.agents.opencode;
+
+          # Servers the mcp.servers entries scope to opencode; the shared registry never carries them.
+          scopedMcpServers = config.icedos.ai-tools.mcp.servers-for.opencode;
           gcDays = cfg.sessionRetentionDays;
 
           vpn = {
@@ -326,7 +328,8 @@ in
                   ++ (clm.pluginEntry cfg.extensions.context-language-models)
                   ++ (rlm.pluginEntry cfg.extensions.recursive-language-models pkgs config.xdg.dataHome)
                   ++ (cfg.settings.plugins or [ ]);
-                mergedMcp = cfg.extra-mcp-servers // (cfg.settings.mcp or { });
+                # Scoped servers first, so extra-mcp-servers and settings.mcp still win.
+                mergedMcp = scopedMcpServers // cfg.extra-mcp-servers // (cfg.settings.mcp or { });
 
                 mergedCliPlugins = tuiPlugins ++ npmEntries true ++ (cfg.cli.plugins or [ ]);
                 cliTerminal =

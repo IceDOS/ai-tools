@@ -91,6 +91,10 @@ shared Nix helpers) and `integrations` (agent-launch, ai-accounts, alimit, code-
   `icedos.ai-tools.mcp.gateway.modes.<server>` (as a `lib.mkDefault`, so a user value wins) where it
   registers the `mcp.servers` entry. `context7-mcp` is a remote url, so it has none; `plesk-mcp` applies
   one mode to every `plesk-<name>` it registers.
+- A `mcp.servers` entry may carry `agents = [ ... ]`. A non-empty list scopes it: it stays out of
+  `programs.mcp.servers` and `/etc/mcp/servers.json`, and only those agents pick it up, from
+  `mcp.servers-for.<agent>` (read-only, internal, gateway url already resolved). Empty means every
+  agent, and an agent name that does not exist asserts at eval.
 - Skills that upstream ships come from the package source: `upstreamSkills` lists the names,
   `lib/upstream-skills.nix` reads `SKILL.md` and appends `references/*.md`. They read
   `${package.src}` (`pkgs.context7-mcp.src` for context7), an IFD that only needs the fetch,

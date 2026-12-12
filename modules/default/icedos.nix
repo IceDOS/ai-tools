@@ -62,8 +62,22 @@ in
 
       # The MCP gateway and the servers it can route.
       mcp = {
-        # MCP servers every agent loads: name = programs.mcp.servers entry.
+        # MCP servers every agent loads: name = programs.mcp.servers entry. An entry
+        # with a non-empty `agents` list is scoped: it stays out of the shared
+        # registry and lands only in those agents' MCP config.
         servers = mkAttrsOfOption { default = defaults.mcp.servers; } lib.types.anything;
+
+        # Servers whose entry names this agent in `agents`, in programs.mcp.servers
+        # shape. Agent modules merge them into their own registry.
+        servers-for = lib.genAttrs agents (
+          _:
+          lib.mkOption {
+            type = lib.types.attrsOf lib.types.anything;
+            readOnly = true;
+            internal = true;
+            description = "MCP servers scoped to this agent, resolved for the gateway.";
+          }
+        );
 
         gateway = {
           # How the gateway runs each server: name = global (one process for every
@@ -102,9 +116,19 @@ in
           servers = config.icedos.ai-tools.mcp.servers;
           endpoints = config.icedos.ai-tools.mcp.endpoints;
 
+          # An entry's `agents` list scopes it to those agents; empty means every agent.
+          # The key is icedos-only, so it never reaches an agent's own MCP config.
+          scopedTo = server: server.agents or [ ];
+          unscoped = lib.filterAttrs (_: server: scopedTo server == [ ]) servers;
+          forAgent = agent: lib.filterAttrs (_: server: lib.elem agent (scopedTo server)) servers;
+
+          unknownAgents = lib.filter (
+            name: lib.any (agent: !lib.elem agent agents) (scopedTo servers.${name})
+          ) (lib.attrNames servers);
+
           # A routed server is dialled through the gateway; the rest stay as registered.
           # Keep its timeout, since the http entry has no command the agents could read it from.
-          resolved = lib.mapAttrs (
+          resolve =
             name: server:
             if endpoints ? ${name} then
               {
@@ -113,8 +137,10 @@ in
               }
               // lib.optionalAttrs (server ? timeout) { inherit (server) timeout; }
             else
-              server
-          ) servers;
+              server;
+
+          # Scoped entries never reach the shared registry; mcp.servers-for hands them to their agents.
+          resolved = lib.mapAttrs (name: server: resolve name (removeAttrs server [ "agents" ])) unscoped;
 
           # Agents outside Home Manager read the common mcpServers JSON, where remote servers need a type.
           standalone = lib.mapAttrs (
@@ -200,10 +226,25 @@ in
           '';
         in
         {
+          assertions = [
+            {
+              assertion = unknownAgents == [ ];
+              message = ''
+                icedos.ai-tools.mcp.servers entries name agents that do not exist: ${lib.concatStringsSep ", " unknownAgents}.
+                Known agents: ${lib.concatStringsSep ", " agents}. An empty `agents` list
+                gives the server to every agent.
+              '';
+            }
+          ];
+
           icedos.ai-tools.agents.dir = agentsTree;
           icedos.ai-tools.agents.views = lib.genAttrs agents (agent: {
             skills = lib.attrNames viewSkills.${agent};
           });
+
+          icedos.ai-tools.mcp.servers-for = lib.genAttrs agents (
+            agent: lib.mapAttrs (name: server: resolve name (removeAttrs server [ "agents" ])) (forAgent agent)
+          );
 
           # mkDefault per server, so a same-named home-manager programs.mcp.servers entry wins.
           home-manager.sharedModules = [

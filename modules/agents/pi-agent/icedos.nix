@@ -217,6 +217,9 @@
         let
           cfg = config.icedos.ai-tools.agents.pi-agent;
 
+          # Servers the mcp.servers entries scope to pi; the shared registry never carries them.
+          scopedMcpServers = config.icedos.ai-tools.mcp.servers-for.pi-agent;
+
           # Shared entries first, so a same-named pi-agent entry wins.
           rules =
             config.icedos.ai-tools.rules
@@ -884,7 +887,10 @@
                 };
                 relDataDir = lib.removePrefix (config.home.homeDirectory + "/") dataDir;
 
-                registry = if config.programs.mcp.enable or false then config.programs.mcp.servers or { } else { };
+                # Scoped servers first, so a same-named programs.mcp.servers entry still wins.
+                registry =
+                  scopedMcpServers
+                  // (if config.programs.mcp.enable or false then config.programs.mcp.servers or { } else { });
                 invalidServers = mcpJson.invalidNames registry;
 
                 rulesText = lib.concatStringsSep "\n\n" (lib.attrValues rules);

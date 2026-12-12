@@ -136,6 +136,9 @@
 
           antigravityViewSkills = config.icedos.ai-tools.agents.views.antigravity.skills;
           antigravityGlobalPlugins = config.icedos.ai-tools.agents.pool.antigravity.globalPlugins;
+
+          # Servers the mcp.servers entries scope to antigravity; the shared registry never carries them.
+          scopedMcpServers = config.icedos.ai-tools.mcp.servers-for.antigravity;
           antigravityPerAgentPlugins = config.icedos.ai-tools.agents.pool.antigravity.plugins;
 
           inherit (lib)
@@ -326,7 +329,8 @@
                   else
                     { };
 
-                allServers = mcpRegistry // extra-mcp-servers;
+                # Scoped servers first, so extra-mcp-servers entries still win.
+                allServers = scopedMcpServers // mcpRegistry // extra-mcp-servers;
 
                 isEnabled =
                   s:

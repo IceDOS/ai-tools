@@ -151,6 +151,9 @@ in
           };
 
           claudeUsers = config.icedos.ai-tools.agents.claude-code.users;
+
+          # Servers the mcp.servers entries scope to claude-code; the shared registry never carries them.
+          scopedMcpServers = config.icedos.ai-tools.mcp.servers-for.claude-code;
           gcDays = config.icedos.ai-tools.agents.claude-code.sessionRetentionDays;
           desktopEntry = config.icedos.ai-tools.agents.claude-code.desktopEntry;
           claudeExtraArgs = config.icedos.ai-tools.agents.claude-code.extraArgs;
@@ -483,6 +486,8 @@ in
                       );
                     enable = lib.mkDefault true;
                     enableMcpIntegration = true;
+                    # Servers scoped to claude-code; mkDefault lets a user's own mcpServers entry win.
+                    mcpServers = lib.mapAttrs (_: lib.mkDefault) scopedMcpServers;
                     # Shared icedos.ai-tools entries; mkDefault lets a same-named programs.claude-code entry win.
                     rules = lib.mapAttrs (_: lib.mkDefault) rules;
                     settings = {
