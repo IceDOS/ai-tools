@@ -1,0 +1,6 @@
+[icedos.ai-tools.mcp.youtube-transcript]
+# Agents that get this server; empty gives it to every agent.
+agents = []
+
+# Transcript fetches are stateless and independent of the cwd.
+gatewayMode = "global"

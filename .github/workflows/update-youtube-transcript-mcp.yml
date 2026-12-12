@@ -1,0 +1,18 @@
+name: Update youtube-transcript-mcp
+
+# Thin wrapper: all logic lives in .github/workflows/module-update.yml.
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  update:
+    uses: ./.github/workflows/module-update.yml
+    with:
+      module: youtube-transcript-mcp
+      paths: modules/mcp/youtube-transcript
+      command: nix-shell modules/mcp/youtube-transcript/update.sh
+      version-file: modules/mcp/youtube-transcript/source.json
+    secrets: inherit
