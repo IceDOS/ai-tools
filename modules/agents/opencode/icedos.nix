@@ -11,7 +11,7 @@ let
     mkStrOption
     ;
 
-  defaults = (importTOML ./config.toml).icedos.ai-tools.opencode;
+  defaults = (importTOML ./config.toml).icedos.ai-tools.agents.opencode;
 
   clm = import ./clm/module.nix {
     inherit icedosLib lib;
@@ -43,7 +43,7 @@ let
     };
 in
 {
-  options.icedos.ai-tools.opencode = {
+  options.icedos.ai-tools.agents.opencode = {
     desktopEntry = mkBoolOption { default = defaults.desktopEntry; };
     enableMcpIntegration = mkBoolOption { default = defaults.enableMcpIntegration; };
     extra-mcp-servers = mkAttrsOfOption { default = defaults.extra-mcp-servers; } lib.types.anything;
@@ -72,7 +72,7 @@ in
 
     includeInIcedosGc = mkBoolOption { default = defaults.includeInIcedosGc; };
     sessionRetentionDays = mkIntBetweenOption {
-      path = "icedos.ai-tools.opencode.sessionRetentionDays";
+      path = "icedos.ai-tools.agents.opencode.sessionRetentionDays";
       source = ./config.toml;
       default = defaults.sessionRetentionDays;
     } 1 3650;
@@ -89,7 +89,7 @@ in
       # Used when the vpn-rotate module is enabled; it owns the daemon and its options.
       vpn-rotate = {
         maxRetries = mkIntBetweenOption {
-          path = "icedos.ai-tools.opencode.extensions.vpn-rotate.maxRetries";
+          path = "icedos.ai-tools.agents.opencode.extensions.vpn-rotate.maxRetries";
           source = ./config.toml;
           default = defaults.extensions.vpn-rotate.maxRetries;
         } 0 100;
@@ -135,7 +135,7 @@ in
             name = "ai-accounts";
           };
 
-          cfg = config.icedos.ai-tools.opencode;
+          cfg = config.icedos.ai-tools.agents.opencode;
           gcDays = cfg.sessionRetentionDays;
 
           vpn = {
@@ -171,8 +171,8 @@ in
           opencodeCommand = cfg.launchWrapper ++ [ "opencode" ];
 
           # Prune stale OpenCode logs and old sessions via CLI when not running
-          opencodeViewSkills = config.icedos.ai-tools.agent-views.opencode.skills;
-          opencodeGlobalPlugins = config.icedos.ai-tools.per-agent.opencode.globalPlugins;
+          opencodeViewSkills = config.icedos.ai-tools.agents.views.opencode.skills;
+          opencodeGlobalPlugins = config.icedos.ai-tools.agents.pool.opencode.globalPlugins;
 
           opencodeGcHook = ''
             O="''${HOME}/.local/share/opencode"
@@ -220,7 +220,7 @@ in
 
         in
         {
-          icedos.ai-tools.per-agent.opencode = {
+          icedos.ai-tools.agents.pool.opencode = {
             skills = perAgentSkills;
             plugins = {
               vpn-rotate = ./plugins/vpn-rotate;
@@ -230,7 +230,7 @@ in
             excludeSkills = cfg.excludeSkills;
           };
 
-          icedos.ai-tools.agent-launch.agents.opencode = {
+          icedos.ai-tools.integrations.agent-launch.agents.opencode = {
             command = mkDefault opencodeCommand;
             resumeArgs = mkDefault [
               "--session"

@@ -1,4 +1,4 @@
-[icedos.ai-tools.opencart-mcp]
+[icedos.ai-tools.mcp.opencart]
 # KEY=value file outside the Nix store for secrets such as OPENCART_DB_PASS.
 # "" reads none.
 envFile = ""
@@ -14,8 +14,8 @@ gatewayMode = "global"
 
 # Plain OPENCART_* settings passed to the server, e.g. OPENCART_SSH_HOST = "ddev"
 # for a local DDEV project. Keep secrets in envFile.
-[icedos.ai-tools.opencart-mcp.env]
+[icedos.ai-tools.mcp.opencart.env]
 
 # Extra skills, name = full SKILL.md content; replaces a same-named shipped skill.
 # Added to the shared icedos.ai-tools.skills.pool.
-[icedos.ai-tools.opencart-mcp.skills]
+[icedos.ai-tools.mcp.opencart.skills]

@@ -1,4 +1,4 @@
-[icedos.ai-tools.kwin-mcp]
+[icedos.ai-tools.mcp.kwin-mcp]
 # Skills read from the packaged source (integrations/claude-code/skills).
 upstreamSkills = ["kwin-desktop-automation"]
 
@@ -7,4 +7,4 @@ gatewayMode = "per-agent"
 
 # Extra skills, name = full SKILL.md content. A name here replaces the upstream
 # skill of the same name. Both go to the shared icedos.ai-tools.skills.pool.
-[icedos.ai-tools.kwin-mcp.skills]
+[icedos.ai-tools.mcp.kwin-mcp.skills]

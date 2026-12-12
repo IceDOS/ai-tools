@@ -1,10 +1,10 @@
 { icedosLib, lib, ... }:
 
 {
-  options.icedos.ai-tools.agent-relay =
+  options.icedos.ai-tools.integrations.agent-relay =
     let
       inherit (icedosLib) mkBoolOption mkIntBetweenOption;
-      inherit ((lib.importTOML ./config.toml).icedos.ai-tools.agent-relay)
+      inherit ((lib.importTOML ./config.toml).icedos.ai-tools.integrations.agent-relay)
         hopLimit
         statusSegment
         historyDays
@@ -13,7 +13,7 @@
     in
     {
       hopLimit = mkIntBetweenOption {
-        path = "icedos.ai-tools.agent-relay.hopLimit";
+        path = "icedos.ai-tools.integrations.agent-relay.hopLimit";
         source = ./config.toml;
         default = hopLimit;
       } 1 100;
@@ -21,7 +21,7 @@
       statusSegment = mkBoolOption { default = statusSegment; };
 
       historyDays = mkIntBetweenOption {
-        path = "icedos.ai-tools.agent-relay.historyDays";
+        path = "icedos.ai-tools.integrations.agent-relay.historyDays";
         source = ./config.toml;
         default = historyDays;
       } 1 3650;
@@ -31,7 +31,7 @@
         enable = mkBoolOption { default = web.enable; };
 
         port = mkIntBetweenOption {
-          path = "icedos.ai-tools.agent-relay.web.port";
+          path = "icedos.ai-tools.integrations.agent-relay.web.port";
           source = ./config.toml;
           default = web.port;
         } 1024 65535;
@@ -52,7 +52,7 @@
 
         let
           inherit (lib) mkIf optionalAttrs;
-          cfg = config.icedos.ai-tools.agent-relay;
+          cfg = config.icedos.ai-tools.integrations.agent-relay;
           pkg = pkgs.callPackage ./package.nix { };
           lib' = "${pkg}/lib/agent-relay";
           has = name: icedosLib.hasModule { inherit config repoUrl name; };
@@ -84,49 +84,54 @@
             }
           ];
 
-          icedos.ai-tools = {
-            skills.pool.agent-relay-scripts = builtins.readFile ./skills/agent-relay-scripts/SKILL.md;
-            skills.pool.agent-relay-planner = builtins.readFile ./skills/agent-relay-planner/SKILL.md;
-            skills.pool.agent-relay-worker = builtins.readFile ./skills/agent-relay-worker/SKILL.md;
-          }
-          // optionalAttrs (has "pi-agent") {
-            pi-agent.extensions.inline.agent-relay = ''
-              export { default } from "${lib'}/pi-extension.ts";
-            '';
-          }
-          // optionalAttrs (has "claude-code") {
-            claude-code.extraArgs = [
-              "--mcp-config"
-              "${claudeMcpConfig}"
-              # One argv entry: as a separate value the variadic flag eats the next positional,
-              # which is the user's prompt ("entries must be tagged").
-              "--dangerously-load-development-channels=server:agent-relay"
-            ];
-          }
-          // optionalAttrs (has "antigravity") {
-            antigravity = {
-              extra-mcp-servers.agent-relay = {
-                command = "${pkg}/bin/agent-relay-mcp";
-                args = [ "agy" ];
-              };
-              launchWrapper = [ "${pkg}/bin/agent-relay-agy" ];
+          # `//` is shallow, so every agent key stays inside one `agents` value.
+          icedos.ai-tools =
+            {
+              skills.pool.agent-relay-scripts = builtins.readFile ./skills/agent-relay-scripts/SKILL.md;
+              skills.pool.agent-relay-planner = builtins.readFile ./skills/agent-relay-planner/SKILL.md;
+              skills.pool.agent-relay-worker = builtins.readFile ./skills/agent-relay-worker/SKILL.md;
+
+              agents =
+                { }
+                // optionalAttrs (has "pi-agent") {
+                  pi-agent.extensions.inline.agent-relay = ''
+                    export { default } from "${lib'}/pi-extension.ts";
+                  '';
+                }
+                // optionalAttrs (has "claude-code") {
+                  claude-code.extraArgs = [
+                    "--mcp-config"
+                    "${claudeMcpConfig}"
+                    # One argv entry: as a separate value the variadic flag eats the next positional,
+                    # which is the user's prompt ("entries must be tagged").
+                    "--dangerously-load-development-channels=server:agent-relay"
+                  ];
+                }
+                // optionalAttrs (has "antigravity") {
+                  antigravity = {
+                    extra-mcp-servers.agent-relay = {
+                      command = "${pkg}/bin/agent-relay-mcp";
+                      args = [ "agy" ];
+                    };
+                    launchWrapper = [ "${pkg}/bin/agent-relay-agy" ];
+                  };
+                }
+                // optionalAttrs (has "opencode") {
+                  opencode = {
+                    plugins = [ "${lib'}/opencode" ];
+                    extra-mcp-servers.agent-relay = {
+                      type = "local";
+                      command = [
+                        "${pkg}/bin/agent-relay-mcp"
+                        "opencode"
+                      ];
+                    };
+                  };
+                };
+            }
+            // optionalAttrs (has "agent-launch") {
+              integrations.agent-launch.relayIds = true;
             };
-          }
-          // optionalAttrs (has "opencode") {
-            opencode = {
-              plugins = [ "${lib'}/opencode" ];
-              extra-mcp-servers.agent-relay = {
-                type = "local";
-                command = [
-                  "${pkg}/bin/agent-relay-mcp"
-                  "opencode"
-                ];
-              };
-            };
-          }
-          // optionalAttrs (has "agent-launch") {
-            agent-launch.relayIds = true;
-          };
 
           home-manager.sharedModules = [
             (

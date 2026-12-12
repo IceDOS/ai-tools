@@ -1,4 +1,4 @@
-[icedos.ai-tools.pi-agent]
+[icedos.ai-tools.agents.pi-agent]
 # Install a desktop entry that runs pi in the default terminal (Terminal=true).
 desktopEntry = false
 
@@ -16,11 +16,11 @@ rules = {}
 packages = []
 
 # Seeded defaultProvider/defaultModel in settings.json; empty keeps pi's choice.
-[icedos.ai-tools.pi-agent.default]
+[icedos.ai-tools.agents.pi-agent.default]
 model = ""
 provider = ""
 
-[icedos.ai-tools.pi-agent.skills]
+[icedos.ai-tools.agents.pi-agent.skills]
 # Ship the code-review skill: reviewer children per dimension, then an adversarial verify pass.
 # Needs extensions.recursive-language-models, with maxDepth at least 2.
 codeReview = false
@@ -35,7 +35,7 @@ exclude = []
 # name = full SKILL.md, added to the shared icedos.ai-tools.skills.pool. A name here wins.
 extra-builtin = {}
 
-[icedos.ai-tools.pi-agent.settings]
+[icedos.ai-tools.agents.pi-agent.settings]
 # "" means $XDG_CONFIG_HOME/pi-agent; $XDG_CONFIG_HOME, $XDG_DATA_HOME, $HOME and ~ expand per user.
 dataDir = ""
 
@@ -48,7 +48,7 @@ providers = {}
 # Raw keys merged into settings.json on activation.
 extra = {}
 
-[icedos.ai-tools.pi-agent.terminal-title]
+[icedos.ai-tools.agents.pi-agent.terminal-title]
 # "<glyph> <title>", like Claude Code: a fixed glyph while pi waits for you, a spinner while it works.
 enable = true
 # Shown while pi waits for input, including while a question or approval prompt is open.
@@ -59,14 +59,14 @@ workingGlyphs = ["◴", "◷", "◶", "◵"]
 # first prompt on any other provider; "provider/id" opts in to that model, an unknown name keeps "".
 model = ""
 
-[icedos.ai-tools.pi-agent.hooks]
+[icedos.ai-tools.agents.pi-agent.hooks]
 # Commands run when a listed provider fails; exit 0 makes pi retry the request. Each entry:
 # command (argv, gets a JSON payload on stdin), providers, errorKinds (rate_limit, usage_limit,
 # not_found, timeout, connection; default ["rate_limit"]) and timeoutMs (0 means 120000).
 # connection covers transport failures such as ECONNRESET, "fetch failed" and socket hang up.
 rateLimit = []
 
-[icedos.ai-tools.pi-agent.extensions]
+[icedos.ai-tools.agents.pi-agent.extensions]
 # pi example extensions to load, by name under pi's examples/extensions/.
 builtin = ["todo", "git-checkpoint", "confirm-destructive", "status-line"]
 # Registers the opencode-free provider: OpenCode Zen's free models through a Bun transport.
@@ -83,13 +83,13 @@ toolTimer = true
 # name = TypeScript source, loaded after the shipped extensions. Modules add theirs here.
 inline = {}
 
-[icedos.ai-tools.pi-agent.extensions.context-window-cap]
+[icedos.ai-tools.agents.pi-agent.extensions.context-window-cap]
 # Cap every model's contextWindow at this percent of its native context.
 # Skips llamacpp and models with a contextWindow override in models.json.
 enable = false
 percent = 30
 
-[icedos.ai-tools.pi-agent.extensions.vpn-rotate]
+[icedos.ai-tools.agents.pi-agent.extensions.vpn-rotate]
 # Used when the vpn-rotate module is enabled: retries through its tunnel and shows a status row.
 # Providers whose limit follows the egress IP; an account-keyed quota survives a rotation.
 providers = ["opencode-free"]
@@ -102,19 +102,19 @@ fallbackModels = []
 # or a duration such as "90s", "15m" or "2h" (picking another model also ends it).
 fallbackReturn = "prompt"
 
-[icedos.ai-tools.pi-agent.extensions.ghost-text]
+[icedos.ai-tools.agents.pi-agent.extensions.ghost-text]
 # pi-ghost-text-x: inline prompt suggestions; adds /suggest and /suggest-model.
 enable = true
 # Exact npm version to pin, e.g. "1.0.0"; "" installs the newest release once.
 version = ""
 
-[icedos.ai-tools.pi-agent.extensions.ask-user-question]
+[icedos.ai-tools.agents.pi-agent.extensions.ask-user-question]
 # rpiv-ask-user-question: lets the agent ask you multiple-choice or freeform questions.
 enable = true
 # Exact npm version to pin, e.g. "2.15.0"; "" installs the newest release once.
 version = ""
 
-[icedos.ai-tools.pi-agent.extensions.todo]
+[icedos.ai-tools.agents.pi-agent.extensions.todo]
 # rpiv-todo: live todo overlay that survives /reload and compaction; skips the "todo" builtin.
 enable = true
 # Re-shows open tasks to the model each request, since pi-clm and compaction drop the old todo results.
@@ -122,19 +122,19 @@ reminder = true
 # Exact npm version to pin, e.g. "2.15.0"; "" installs the newest release once.
 version = ""
 
-[icedos.ai-tools.pi-agent.extensions.markdown-preview]
+[icedos.ai-tools.agents.pi-agent.extensions.markdown-preview]
 # pi-markdown-preview: renders markdown and LaTeX replies in the terminal, a browser tab or a PDF.
 enable = true
 # Exact npm version to pin, e.g. "0.26.4"; "" installs the newest release once.
 version = ""
 
-[icedos.ai-tools.pi-agent.extensions.web-access]
+[icedos.ai-tools.agents.pi-agent.extensions.web-access]
 # pi-web-access: web search, URL fetch, GitHub repo clone, and PDF and YouTube reading.
 enable = true
 # Exact npm version to pin, e.g. "0.47.0"; "" installs the newest release once.
 version = ""
 
-[icedos.ai-tools.pi-agent.extensions.context-language-models]
+[icedos.ai-tools.agents.pi-agent.extensions.context-language-models]
 # pi-clm: the model curates its own context. pi installs it as a package. Empty strings keep pi-clm's defaults.
 enable = false
 # Exact npm version to pin, e.g. "1.0.0"; "" installs the newest release once.
@@ -152,7 +152,7 @@ sizeTrailer = false
 nativeCompaction = "auto"
 compactPrompt = ""
 
-[icedos.ai-tools.pi-agent.extensions.recursive-language-models]
+[icedos.ai-tools.agents.pi-agent.extensions.recursive-language-models]
 # pi-rlm: an ipython tool whose rlm(prompt, context) runs a child pi agent; adds /rlm and /refine.
 enable = false
 # Exact npm version to pin, e.g. "0.2.0"; "" installs the newest release once.
@@ -166,13 +166,13 @@ maxDepth = 2
 # Children one rlm_batch() call runs at once; each nesting level has its own cap.
 maxParallel = 4
 
-[icedos.ai-tools.pi-agent.extensions.meters]
+[icedos.ai-tools.agents.pi-agent.extensions.meters]
 # cost-footer: live session cost and token totals below the editor; /cost toggles it.
 cost = true
 # Output tok/s per response and the session average in the cost footer; /speed toggles it.
 speed = true
 
-[icedos.ai-tools.pi-agent.extensions.meters.power]
+[icedos.ai-tools.agents.pi-agent.extensions.meters.power]
 # Meter GPU electricity for locally served models in the cost footer. Needs meters.cost.
 # With kde's vigor module, an unset currency, rateKwh, idleWatts or windows uses vigor's value.
 enable = false

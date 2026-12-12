@@ -2,10 +2,10 @@
 
 let
   inherit (icedosLib) mkAttrsOfOption mkNonEmptyStrOption mkStrListOption;
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.context7-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.context7;
 in
 {
-  options.icedos.ai-tools.context7-mcp = {
+  options.icedos.ai-tools.mcp.context7 = {
     # Remote Context7 MCP endpoint.
     url = mkNonEmptyStrOption { default = defaults.url; };
 
@@ -28,7 +28,7 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.context7-mcp;
+          cfg = config.icedos.ai-tools.mcp.context7;
 
           # nixpkgs' context7-mcp source, so the skill follows its version.
           upstream = import ../lib/upstream-skills.nix {
@@ -36,7 +36,7 @@ in
           } "${pkgs.context7-mcp.src}/skills" cfg.upstreamSkills;
         in
         {
-          icedos.ai-tools.mcp-servers.context7.url = cfg.url;
+          icedos.ai-tools.mcp.servers.context7.url = cfg.url;
           icedos.ai-tools.skills.pool = lib.mapAttrs (_: lib.mkDefault) (upstream // cfg.skills);
         }
       )

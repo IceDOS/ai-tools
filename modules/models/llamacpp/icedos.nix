@@ -823,9 +823,9 @@
             skills.pool = lib.mapAttrs (_: lib.mkDefault) config.icedos.ai-tools.llamacpp.skills;
           }
           // lib.optionalAttrs hasPiAgent {
-            pi-agent.extensions.meters.power.providers = lib.optional (model != "") provider;
-            pi-agent.settings.providers = llamacppProviders;
-            pi-agent.extensions.inline = lib.optionalAttrs lifecycleEnabled {
+            agents.pi-agent.extensions.meters.power.providers = lib.optional (model != "") provider;
+            agents.pi-agent.settings.providers = llamacppProviders;
+            agents.pi-agent.extensions.inline = lib.optionalAttrs lifecycleEnabled {
               llamacpp-lifecycle = lib.mkDefault lifecycleText;
             };
           };

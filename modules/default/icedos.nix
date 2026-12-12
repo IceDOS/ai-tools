@@ -12,74 +12,79 @@ in
   options.icedos.ai-tools =
     let
       inherit (icedosLib) mkAttrsOfOption mkStrListOption;
-      inherit ((lib.importTOML ./config.toml).icedos.ai-tools)
-        mcp-servers
-        per-agent
-        plugins
-        rules
-        skills
-        ;
+
+      defaults = (lib.importTOML ./config.toml).icedos.ai-tools;
     in
     {
       # Rules every agent loads: name = markdown.
-      rules = mkAttrsOfOption { default = rules; } lib.types.lines;
+      rules = mkAttrsOfOption { default = defaults.rules; } lib.types.lines;
 
       # Skills every agent loads: name = full SKILL.md content.
-      skills.pool = mkAttrsOfOption { default = skills.pool; } lib.types.lines;
+      skills.pool = mkAttrsOfOption { default = defaults.skills.pool; } lib.types.lines;
 
-      # Global plugin storage: name = store path. Agents load ones listed in per-agent.<agent>.globalPlugins.
-      plugins.pool = mkAttrsOfOption { default = plugins.pool; } (
+      # Global plugin storage: name = store path. Agents load ones listed in agents.pool.<agent>.globalPlugins.
+      plugins.pool = mkAttrsOfOption { default = defaults.plugins.pool; } (
         lib.types.either lib.types.path lib.types.str
       );
 
-      # Per-agent overrides and additions: skills, plugins, globalPlugins, and excluded skill names.
-      per-agent = lib.genAttrs agents (agent: {
-        skills = mkAttrsOfOption { default = per-agent.${agent}.skills; } lib.types.lines;
-        plugins = mkAttrsOfOption { default = per-agent.${agent}.plugins; } (
-          lib.types.either lib.types.path lib.types.str
-        );
-        globalPlugins = mkStrListOption { default = per-agent.${agent}.globalPlugins; };
-        excludeSkills = mkStrListOption { default = per-agent.${agent}.excludeSkills; };
-      });
+      # The agent modules: per-agent overrides, skills views, and the shared tree.
+      agents = {
+        # Per-agent overrides and additions, published by each agent module from its own
+        # icedos.ai-tools.agents.<agent> options: skills, plugins, globalPlugins and
+        # excluded skill names.
+        pool = lib.genAttrs agents (_: {
+          skills = mkAttrsOfOption { default = { }; } lib.types.lines;
+          plugins = mkAttrsOfOption { default = { }; } (
+            lib.types.either lib.types.path lib.types.str
+          );
+          globalPlugins = mkStrListOption { default = [ ]; };
+          excludeSkills = mkStrListOption { default = [ ]; };
+        });
 
-      # Shared agents tree derivation: holding global/, per-agent/, and view/ symlinks.
-      agents-dir = lib.mkOption {
-        type = lib.types.package;
-        readOnly = true;
-        internal = true;
-        description = "Derivation containing the shared agents tree.";
-      };
+        # Per-agent skill views: list of skill names present in view/<agent>/skills.
+        views = lib.genAttrs agents (_: {
+          skills = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            readOnly = true;
+            internal = true;
+            description = "List of skill names in this agent's skills view.";
+          };
+        });
 
-      # Per-agent skill views: list of skill names present in view/<agent>/skills.
-      agent-views = lib.genAttrs agents (_: {
-        skills = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
+        # Shared agents tree derivation: holding global/, per-agent/, and view/ symlinks.
+        dir = lib.mkOption {
+          type = lib.types.package;
           readOnly = true;
           internal = true;
-          description = "List of skill names in this agent's skills view.";
+          description = "Derivation containing the shared agents tree.";
         };
-      });
+      };
 
-      # MCP servers every agent loads: name = programs.mcp.servers entry.
-      mcp-servers = mkAttrsOfOption { default = mcp-servers; } lib.types.anything;
+      # The MCP gateway and the servers it can route.
+      mcp = {
+        # MCP servers every agent loads: name = programs.mcp.servers entry.
+        servers = mkAttrsOfOption { default = defaults.mcp.servers; } lib.types.anything;
 
-      # How the MCP gateway runs each server: name = global (one process for every
-      # agent), per-agent (one per agent session) or stdio (not routed). Each MCP
-      # module fills in its own entry; only the mcp-gateway module reads the result.
-      mcp-gateway-modes = mkAttrsOfOption { default = { }; } (
-        lib.types.enum [
-          "global"
-          "per-agent"
-          "stdio"
-        ]
-      );
+        gateway = {
+          # How the gateway runs each server: name = global (one process for every
+          # agent), per-agent (one per agent session) or stdio (not routed). Each MCP
+          # module fills in its own entry; only the mcp gateway module reads the result.
+          modes = mkAttrsOfOption { default = { }; } (
+            lib.types.enum [
+              "global"
+              "per-agent"
+              "stdio"
+            ]
+          );
+        };
 
-      # URLs of the servers the MCP gateway fronts: name = http url. Only the
-      # mcp-gateway module fills it; internal, since it just shapes what agents get.
-      mcp-http-endpoints = mkAttrsOfOption {
-        default = { };
-        internal = true;
-      } lib.types.str;
+        # URLs of the servers the MCP gateway fronts: name = http url. Only the
+        # mcp gateway module fills it; internal, since it just shapes what agents get.
+        endpoints = mkAttrsOfOption {
+          default = { };
+          internal = true;
+        } lib.types.str;
+      };
     };
 
   outputs.nixosModules =
@@ -94,8 +99,8 @@ in
         }:
 
         let
-          servers = config.icedos.ai-tools.mcp-servers;
-          endpoints = config.icedos.ai-tools.mcp-http-endpoints;
+          servers = config.icedos.ai-tools.mcp.servers;
+          endpoints = config.icedos.ai-tools.mcp.endpoints;
 
           # A routed server is dialled through the gateway; the rest stay as registered.
           # Keep its timeout, since the http entry has no command the agents could read it from.
@@ -118,7 +123,7 @@ in
 
           globalSkills = config.icedos.ai-tools.skills.pool;
           globalPlugins = config.icedos.ai-tools.plugins.pool;
-          perAgentConfig = config.icedos.ai-tools.per-agent;
+          perAgentConfig = config.icedos.ai-tools.agents.pool;
 
           globalSkillFiles = lib.mapAttrs (
             name: content: pkgs.writeText "${name}-SKILL.md" content
@@ -195,15 +200,15 @@ in
           '';
         in
         {
-          icedos.ai-tools.agents-dir = agentsTree;
-          icedos.ai-tools.agent-views = lib.genAttrs agents (agent: {
+          icedos.ai-tools.agents.dir = agentsTree;
+          icedos.ai-tools.agents.views = lib.genAttrs agents (agent: {
             skills = lib.attrNames viewSkills.${agent};
           });
 
           # mkDefault per server, so a same-named home-manager programs.mcp.servers entry wins.
           home-manager.sharedModules = [
             {
-              xdg.dataFile."icedos/agents".source = config.icedos.ai-tools.agents-dir;
+              xdg.dataFile."icedos/agents".source = config.icedos.ai-tools.agents.dir;
             }
           ]
           ++ lib.optionals (servers != { }) [

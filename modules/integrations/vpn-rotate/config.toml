@@ -1,4 +1,4 @@
-[icedos.ai-tools.vpn-rotate]
+[icedos.ai-tools.integrations.vpn-rotate]
 # Retries rate-limited free-model requests of pi-agent and opencode through a private userspace tunnel.
 # Needs a `protonvpn signin` account; the host network is never touched, and only those requests use the tunnel.
 # Country codes to rotate through, spelled Proton's way ("UK", not "GB"); empty uses every country.

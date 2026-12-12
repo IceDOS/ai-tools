@@ -1,7 +1,7 @@
 { icedosLib, lib, ... }:
 
 {
-  options.icedos.ai-tools.pi-agent =
+  options.icedos.ai-tools.agents.pi-agent =
     let
       inherit (lib) importTOML types;
 
@@ -17,14 +17,14 @@
         mkSubmoduleListOption
         ;
 
-      defaults = (importTOML ./config.toml).icedos.ai-tools.pi-agent;
+      defaults = (importTOML ./config.toml).icedos.ai-tools.agents.pi-agent;
     in
     {
       desktopEntry = mkBoolOption { default = defaults.desktopEntry; };
       includeInIcedosGc = mkBoolOption { default = defaults.includeInIcedosGc; };
 
       sessionRetentionDays = mkIntBetweenOption {
-        path = "icedos.ai-tools.pi-agent.sessionRetentionDays";
+        path = "icedos.ai-tools.agents.pi-agent.sessionRetentionDays";
         source = ./config.toml;
         default = defaults.sessionRetentionDays;
       } 1 3650;
@@ -53,7 +53,7 @@
         dataDir = mkStrOption { default = defaults.settings.dataDir; };
 
         mcpCallTimeout = mkIntBetweenOption {
-          path = "icedos.ai-tools.pi-agent.settings.mcpCallTimeout";
+          path = "icedos.ai-tools.agents.pi-agent.settings.mcpCallTimeout";
           source = ./config.toml;
           default = defaults.settings.mcpCallTimeout;
         } 1 86400;
@@ -86,7 +86,7 @@
             enable = mkBoolOption { default = e.context-window-cap.enable; };
 
             percent = mkIntBetweenOption {
-              path = "icedos.ai-tools.pi-agent.extensions.context-window-cap.percent";
+              path = "icedos.ai-tools.agents.pi-agent.extensions.context-window-cap.percent";
               source = ./config.toml;
               default = e.context-window-cap.percent;
             } 1 100;
@@ -103,7 +103,7 @@
             providers = mkStrListOption { default = e.vpn-rotate.providers; };
 
             maxRetries = mkIntBetweenOption {
-              path = "icedos.ai-tools.pi-agent.extensions.vpn-rotate.maxRetries";
+              path = "icedos.ai-tools.agents.pi-agent.extensions.vpn-rotate.maxRetries";
               source = ./config.toml;
               default = e.vpn-rotate.maxRetries;
             } 0 100;
@@ -165,13 +165,13 @@
             childViewer = mkBoolOption { default = e.recursive-language-models.childViewer; };
 
             maxDepth = mkIntBetweenOption {
-              path = "icedos.ai-tools.pi-agent.extensions.recursive-language-models.maxDepth";
+              path = "icedos.ai-tools.agents.pi-agent.extensions.recursive-language-models.maxDepth";
               source = ./config.toml;
               default = e.recursive-language-models.maxDepth;
             } 0 8;
 
             maxParallel = mkIntBetweenOption {
-              path = "icedos.ai-tools.pi-agent.extensions.recursive-language-models.maxParallel";
+              path = "icedos.ai-tools.agents.pi-agent.extensions.recursive-language-models.maxParallel";
               source = ./config.toml;
               default = e.recursive-language-models.maxParallel;
             } 1 64;
@@ -199,7 +199,7 @@
         errorKinds = mkStrListOption { default = [ "rate_limit" ]; };
 
         timeoutMs = mkIntBetweenOption {
-          path = "icedos.ai-tools.pi-agent.hooks.rateLimit.timeoutMs";
+          path = "icedos.ai-tools.agents.pi-agent.hooks.rateLimit.timeoutMs";
           source = ./config.toml;
           default = 0;
         } 0 3600000;
@@ -215,7 +215,7 @@
         { config, pkgs, ... }:
 
         let
-          cfg = config.icedos.ai-tools.pi-agent;
+          cfg = config.icedos.ai-tools.agents.pi-agent;
 
           # Shared entries first, so a same-named pi-agent entry wins.
           rules =
@@ -243,7 +243,7 @@
           );
 
           dataDirLib = import ./lib/data-dir.nix { inherit lib; };
-          piAgentGlobalPlugins = config.icedos.ai-tools.per-agent.pi-agent.globalPlugins;
+          piAgentGlobalPlugins = config.icedos.ai-tools.agents.pool.pi-agent.globalPlugins;
 
           # The wrapper exports PI_CODING_AGENT_DIR; the fallback covers scripts run outside it.
           agentDirSh = "\${PI_CODING_AGENT_DIR:-${dataDirLib.shell cfg.settings.dataDir}}";
@@ -395,7 +395,7 @@
           badVersions = lib.filter (x: x.value != "" && builtins.match versionPattern x.value == null) (
             map (p: {
               value = ext.${p.key}.version;
-              path = "icedos.ai-tools.pi-agent.extensions.${p.key}.version";
+              path = "icedos.ai-tools.agents.pi-agent.extensions.${p.key}.version";
             }) optionPackages
           );
 
@@ -734,7 +734,7 @@
           modelsSeed = pkgs.writeText "pi-agent-models.json" (builtins.toJSON { inherit providers; });
         in
         {
-          icedos.ai-tools.per-agent.pi-agent = {
+          icedos.ai-tools.agents.pool.pi-agent = {
             skills = perAgentSkills;
             plugins = {
               pi-agent-extensions = extensionBundle;
@@ -753,14 +753,14 @@
             {
               assertion = missingBuiltins == [ ];
               message = ''
-                icedos.ai-tools.pi-agent.extensions.builtin names not found in pi's examples/extensions:
+                icedos.ai-tools.agents.pi-agent.extensions.builtin names not found in pi's examples/extensions:
                 ${lib.concatStringsSep ", " missingBuiltins}
               '';
             }
             {
               assertion = invalidInline == [ ];
               message = ''
-                icedos.ai-tools.pi-agent.extensions.inline names must match [A-Za-z0-9_-]+:
+                icedos.ai-tools.agents.pi-agent.extensions.inline names must match [A-Za-z0-9_-]+:
                 ${lib.concatStringsSep ", " invalidInline}
               '';
             }
@@ -770,40 +770,40 @@
                 !power.enable
                 || (ext.meters.cost && power.providers != [ ] && power.rateKwh > 0 && power.currency != "");
               message = ''
-                icedos.ai-tools.pi-agent.extensions.meters.power.enable needs meters.cost = true,
+                icedos.ai-tools.agents.pi-agent.extensions.meters.power.enable needs meters.cost = true,
                 a non-empty providers list, rateKwh > 0 and a currency.
               '';
             }
             {
               assertion = invalidWindows == [ ];
               message = ''
-                icedos.ai-tools.pi-agent.extensions.meters.power.windows entries must be a positive
+                icedos.ai-tools.agents.pi-agent.extensions.meters.power.windows entries must be a positive
                 integer plus s, m, h, d, w or M: ${lib.concatStringsSep ", " invalidWindows}
               '';
             }
             {
               assertion = lib.all (p: builtins.match "(npm:|git:|https?://|/|\\./).+" p != null) cfg.packages;
               message = ''
-                icedos.ai-tools.pi-agent.packages entries must start with npm:, git:, http(s)://, / or ./:
+                icedos.ai-tools.agents.pi-agent.packages entries must start with npm:, git:, http(s)://, / or ./:
                 ${lib.concatStringsSep ", " cfg.packages}
               '';
             }
             {
               assertion = lib.all (h: h.command != [ ] && h.providers != [ ]) cfg.hooks.rateLimit;
-              message = "Every icedos.ai-tools.pi-agent.hooks.rateLimit entry needs a non-empty command and providers.";
+              message = "Every icedos.ai-tools.agents.pi-agent.hooks.rateLimit entry needs a non-empty command and providers.";
             }
             {
               assertion = lib.all (
                 h: h.errorKinds != [ ] && lib.all (k: lib.elem k errorKindNames) h.errorKinds
               ) cfg.hooks.rateLimit;
               message = ''
-                icedos.ai-tools.pi-agent.hooks.rateLimit errorKinds must be a non-empty list of
+                icedos.ai-tools.agents.pi-agent.hooks.rateLimit errorKinds must be a non-empty list of
                 ${lib.concatStringsSep ", " errorKindNames}.
               '';
             }
             {
               assertion = !vpnOn || vpn.providers != [ ];
-              message = "icedos.ai-tools.pi-agent.extensions.vpn-rotate.providers must name at least one provider.";
+              message = "icedos.ai-tools.agents.pi-agent.extensions.vpn-rotate.providers must name at least one provider.";
             }
             {
               assertion = badVersions == [ ];
@@ -839,7 +839,7 @@
             )
           ];
 
-          icedos.ai-tools.pi-agent.users = icedosLib.users.genDefaults {
+          icedos.ai-tools.agents.pi-agent.users = icedosLib.users.genDefaults {
             inherit (config.icedos) users;
           };
 
@@ -853,7 +853,7 @@
             }
           ];
 
-          icedos.ai-tools.agent-launch.agents.pi-agent = {
+          icedos.ai-tools.integrations.agent-launch.agents.pi-agent = {
             command = lib.mkDefault [ "pi" ];
             locator = lib.mkDefault "pi-agent";
             resumeArgs = lib.mkDefault [
@@ -936,7 +936,7 @@
                     {
                       assertion = lib.hasPrefix (config.home.homeDirectory + "/") dataDir && relDataDir != "";
                       message = ''
-                        icedos.ai-tools.pi-agent.settings.dataDir must expand to a path inside the home
+                        icedos.ai-tools.agents.pi-agent.settings.dataDir must expand to a path inside the home
                         directory (got "${dataDir}" from "${cfg.settings.dataDir}").
                       '';
                     }

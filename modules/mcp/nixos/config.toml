@@ -1,7 +1,7 @@
 # Stateless nixpkgs and option lookups.
-[icedos.ai-tools.nixos-mcp]
+[icedos.ai-tools.mcp.nixos]
 gatewayMode = "global"
 
 # Skills for this module, name = full SKILL.md content. Added to the shared
 # icedos.ai-tools.skills.pool.
-[icedos.ai-tools.nixos-mcp.skills]
+[icedos.ai-tools.mcp.nixos.skills]

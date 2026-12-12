@@ -1,7 +1,7 @@
 { icedosLib, lib, ... }:
 
 {
-  options.icedos.ai-tools.ai-accounts =
+  options.icedos.ai-tools.integrations.ai-accounts =
     let
       inherit (icedosLib)
         mkAttrsOption
@@ -12,7 +12,7 @@
         mkSubmoduleAttrsOption
         ;
 
-      toml = (lib.importTOML ./config.toml).icedos.ai-tools.ai-accounts;
+      toml = (lib.importTOML ./config.toml).icedos.ai-tools.integrations.ai-accounts;
       user = toml.users.username;
       account = user.agents.agentname.accounts.accountname;
     in
@@ -23,7 +23,7 @@
         select =
           mkEnumOption
             {
-              path = "icedos.ai-tools.ai-accounts.users.username.select";
+              path = "icedos.ai-tools.integrations.ai-accounts.users.username.select";
               source = ./config.toml;
               default = user.select;
             }
@@ -33,7 +33,7 @@
             ];
 
         threshold = mkIntBetweenOption {
-          path = "icedos.ai-tools.ai-accounts.users.username.threshold";
+          path = "icedos.ai-tools.integrations.ai-accounts.users.username.threshold";
           source = ./config.toml;
           default = user.threshold;
         } 1 100;
@@ -43,7 +43,7 @@
             mode =
               mkEnumOption
                 {
-                  path = "icedos.ai-tools.ai-accounts.users.username.agents.agentname.accounts.accountname.mode";
+                  path = "icedos.ai-tools.integrations.ai-accounts.users.username.agents.agentname.accounts.accountname.mode";
                   source = ./config.toml;
                   default = account.mode;
                 }
@@ -74,7 +74,7 @@
         }:
 
         let
-          cfg = config.icedos.ai-tools.ai-accounts;
+          cfg = config.icedos.ai-tools.integrations.ai-accounts;
           aiAccountPkg = pkgs.callPackage ./package.nix { };
           alimitPkg = pkgs.callPackage ../alimit/package.nix { };
           agents = [
@@ -87,7 +87,7 @@
           validName = n: n != "default" && builtins.match "[a-z0-9][a-z0-9_-]*" n != null;
         in
         {
-          icedos.ai-tools.ai-accounts.users = icedosLib.users.genDefaults {
+          icedos.ai-tools.integrations.ai-accounts.users = icedosLib.users.genDefaults {
             inherit (config.icedos) users;
           };
 

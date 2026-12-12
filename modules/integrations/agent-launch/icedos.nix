@@ -1,7 +1,7 @@
 { icedosLib, lib, ... }:
 
 {
-  options.icedos.ai-tools.agent-launch =
+  options.icedos.ai-tools.integrations.agent-launch =
     let
       inherit (icedosLib)
         mkBoolOption
@@ -10,7 +10,7 @@
         mkSubmoduleAttrsOption
         ;
 
-      inherit ((lib.importTOML ./config.toml).icedos.ai-tools.agent-launch)
+      inherit ((lib.importTOML ./config.toml).icedos.ai-tools.integrations.agent-launch)
         agents
         defaultAgent
         desktopEntry
@@ -43,7 +43,7 @@
         { config, pkgs, ... }:
 
         let
-          cfg = config.icedos.ai-tools.agent-launch;
+          cfg = config.icedos.ai-tools.integrations.agent-launch;
 
           aiAccountsOn = icedosLib.hasModule {
             inherit config repoUrl;

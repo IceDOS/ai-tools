@@ -1,13 +1,13 @@
 { icedosLib, lib, ... }:
 
 let
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp-server;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.icedos;
 in
 {
-  options.icedos.ai-tools.mcp-server = {
+  options.icedos.ai-tools.mcp.icedos = {
     # Tool-call timeout in milliseconds for agents that honour it.
     timeout = icedosLib.mkIntBetweenOption {
-      path = "icedos.ai-tools.mcp-server.timeout";
+      path = "icedos.ai-tools.mcp.icedos.timeout";
       source = ./config.toml;
       default = defaults.timeout;
     } 1000 86400000;
@@ -16,7 +16,7 @@ in
     gatewayMode =
       icedosLib.mkEnumOption
         {
-          path = "icedos.ai-tools.mcp-server.gatewayMode";
+          path = "icedos.ai-tools.mcp.icedos.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -31,13 +31,13 @@ in
       remoteExec = icedosLib.mkBoolOption { default = defaults.build.remoteExec; };
 
       minFreeGb = icedosLib.mkIntBetweenOption {
-        path = "icedos.ai-tools.mcp-server.build.minFreeGb";
+        path = "icedos.ai-tools.mcp.icedos.build.minFreeGb";
         source = ./config.toml;
         default = defaults.build.minFreeGb;
       } 0 100000;
 
       pressureLimit = icedosLib.mkIntBetweenOption {
-        path = "icedos.ai-tools.mcp-server.build.pressureLimit";
+        path = "icedos.ai-tools.mcp.icedos.build.pressureLimit";
         source = ./config.toml;
         default = defaults.build.pressureLimit;
       } 0 100;
@@ -54,19 +54,19 @@ in
       priority = icedosLib.mkStrListOption { default = defaults.storage.priority; };
 
       reserveGb = icedosLib.mkIntBetweenOption {
-        path = "icedos.ai-tools.mcp-server.storage.reserveGb";
+        path = "icedos.ai-tools.mcp.icedos.storage.reserveGb";
         source = ./config.toml;
         default = defaults.storage.reserveGb;
       } 0 100000;
 
       largeGb = icedosLib.mkIntBetweenOption {
-        path = "icedos.ai-tools.mcp-server.storage.largeGb";
+        path = "icedos.ai-tools.mcp.icedos.storage.largeGb";
         source = ./config.toml;
         default = defaults.storage.largeGb;
       } 0 100000;
 
       maxFlakeCopyMb = icedosLib.mkIntBetweenOption {
-        path = "icedos.ai-tools.mcp-server.storage.maxFlakeCopyMb";
+        path = "icedos.ai-tools.mcp.icedos.storage.maxFlakeCopyMb";
         source = ./config.toml;
         default = defaults.storage.maxFlakeCopyMb;
       } 0 1000000;
@@ -121,41 +121,42 @@ in
 
           knownDesktopServers = [ "kwin-mcp" ];
           enabledDesktopServers = builtins.filter (
-            s: builtins.hasAttr s (config.icedos.ai-tools.mcp-servers or { })
+            s: builtins.hasAttr s (config.icedos.ai-tools.mcp.servers or { })
           ) knownDesktopServers;
 
           settingsFile = pkgs.writeText "icedos-mcp-settings.json" (
             builtins.toJSON {
-              inherit (config.icedos.ai-tools.mcp-server) build storage;
+              inherit (config.icedos.ai-tools.mcp.icedos) build storage;
               desktopControlTools = enabledDesktopServers;
             }
           );
 
           hostSettingsFile = pkgs.writeText "icedos-mcp-host-settings.json" (
-            builtins.toJSON { inherit (config.icedos.ai-tools.mcp-server) storage; }
+            builtins.toJSON { inherit (config.icedos.ai-tools.mcp.icedos) storage; }
           );
         in
         {
           # Skills for this module, added to the shared icedos.ai-tools.skills.pool.
           icedos.ai-tools.skills.pool = lib.mapAttrs (
             _: lib.mkDefault
-          ) config.icedos.ai-tools.mcp-server.skills;
+          ) config.icedos.ai-tools.mcp.icedos.skills;
 
           environment.systemPackages = [ icedosMcpServer ];
 
           # Host storage settings for this PC to read over ssh (no build.hosts).
           environment.etc."icedos/mcp-settings.json".source = hostSettingsFile;
 
-          icedos.ai-tools.mcp-servers.icedos = {
+          icedos.ai-tools.mcp.servers.icedos = {
             command = "icedos";
             args = [
               "mcp"
               "serve"
             ];
-            inherit (config.icedos.ai-tools.mcp-server) timeout;
+            inherit (config.icedos.ai-tools.mcp.icedos) timeout;
           };
 
-          icedos.ai-tools.mcp-gateway-modes.icedos = lib.mkDefault config.icedos.ai-tools.mcp-server.gatewayMode;
+          icedos.ai-tools.mcp.gateway.modes.icedos =
+            lib.mkDefault config.icedos.ai-tools.mcp.icedos.gatewayMode;
 
           icedos.system.toolset.commands = [
             {

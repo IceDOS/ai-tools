@@ -1,18 +1,18 @@
 { icedosLib, lib, ... }:
 
 {
-  options.icedos.ai-tools.nixos-mcp = {
+  options.icedos.ai-tools.mcp.nixos = {
     skills = icedosLib.mkAttrsOfOption {
-      default = (lib.importTOML ./config.toml).icedos.ai-tools.nixos-mcp.skills;
+      default = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.nixos.skills;
     } lib.types.lines;
 
     # How the MCP gateway runs this server: global, per-agent or stdio.
     gatewayMode =
       icedosLib.mkEnumOption
         {
-          path = "icedos.ai-tools.nixos-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.nixos.gatewayMode";
           source = ./config.toml;
-          default = (lib.importTOML ./config.toml).icedos.ai-tools.nixos-mcp.gatewayMode;
+          default = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.nixos.gatewayMode;
         }
         [
           "global"
@@ -34,11 +34,12 @@
 
         {
           environment.systemPackages = [ pkgs.mcp-nixos ];
-          icedos.ai-tools.mcp-servers.nixos.command = lib.getExe pkgs.mcp-nixos;
-          icedos.ai-tools.mcp-gateway-modes.nixos = lib.mkDefault config.icedos.ai-tools.nixos-mcp.gatewayMode;
+          icedos.ai-tools.mcp.servers.nixos.command = lib.getExe pkgs.mcp-nixos;
+          icedos.ai-tools.mcp.gateway.modes.nixos =
+            lib.mkDefault config.icedos.ai-tools.mcp.nixos.gatewayMode;
           icedos.ai-tools.skills.pool = lib.mapAttrs (
             _: lib.mkDefault
-          ) config.icedos.ai-tools.nixos-mcp.skills;
+          ) config.icedos.ai-tools.mcp.nixos.skills;
         }
       )
     ];

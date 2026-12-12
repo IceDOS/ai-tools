@@ -35,7 +35,7 @@ type CompactFailed = {
   fromExtension?: boolean;
 };
 
-// JSON of icedos.ai-tools.pi-agent.hooks.rateLimit, substituted at build time.
+// JSON of icedos.ai-tools.agents.pi-agent.hooks.rateLimit, substituted at build time.
 const RAW = "@rateLimitHooks@";
 const HOOKS: Entry[] = RAW.startsWith("@") ? [] : JSON.parse(RAW);
 // 0 means no retry limit.

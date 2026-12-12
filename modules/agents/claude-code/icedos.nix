@@ -14,15 +14,15 @@ let
     mkSubmoduleListOption
     ;
 
-  claudeDefaults = (importTOML ./config.toml).icedos.ai-tools.claude-code;
+  claudeDefaults = (importTOML ./config.toml).icedos.ai-tools.agents.claude-code;
   gcDefaults = claudeDefaults;
   terminalTitleDefaults = claudeDefaults.terminal-title;
 
   marketplaceTemplate = head (importTOML ./config.toml)
-    .icedos.ai-tools.claude-code.users.username.marketplaces;
+    .icedos.ai-tools.agents.claude-code.users.username.marketplaces;
 
   # Option path prefix shared by validation messages (source + path checks).
-  mpOptPath = "icedos.ai-tools.claude-code.users.<name>.marketplaces";
+  mpOptPath = "icedos.ai-tools.agents.claude-code.users.<name>.marketplaces";
 
   # Fields each source consumes; unused fields are never forwarded. The enum
   # below derives from this, so adding a source without its fields is caught.
@@ -45,7 +45,7 @@ let
   };
 in
 {
-  options.icedos.ai-tools.claude-code = {
+  options.icedos.ai-tools.agents.claude-code = {
     # Whether `icedos gc` prunes stale claude session data (unshade-style).
     includeInIcedosGc = mkBoolOption { default = gcDefaults.includeInIcedosGc; };
 
@@ -54,7 +54,7 @@ in
 
     # Retain session transcripts/history newer than this many days on GC.
     sessionRetentionDays = mkIntBetweenOption {
-      path = "icedos.ai-tools.claude-code.sessionRetentionDays";
+      path = "icedos.ai-tools.agents.claude-code.sessionRetentionDays";
       source = ./config.toml;
       default = gcDefaults.sessionRetentionDays;
     } 1 3650;
@@ -150,17 +150,17 @@ in
             name = "ai-accounts";
           };
 
-          claudeUsers = config.icedos.ai-tools.claude-code.users;
-          gcDays = config.icedos.ai-tools.claude-code.sessionRetentionDays;
-          desktopEntry = config.icedos.ai-tools.claude-code.desktopEntry;
-          claudeExtraArgs = config.icedos.ai-tools.claude-code.extraArgs;
-          claudeAiMcpServers = config.icedos.ai-tools.claude-code.claudeAiMcpServers;
-          titleCfg = config.icedos.ai-tools.claude-code.terminal-title;
+          claudeUsers = config.icedos.ai-tools.agents.claude-code.users;
+          gcDays = config.icedos.ai-tools.agents.claude-code.sessionRetentionDays;
+          desktopEntry = config.icedos.ai-tools.agents.claude-code.desktopEntry;
+          claudeExtraArgs = config.icedos.ai-tools.agents.claude-code.extraArgs;
+          claudeAiMcpServers = config.icedos.ai-tools.agents.claude-code.claudeAiMcpServers;
+          titleCfg = config.icedos.ai-tools.agents.claude-code.terminal-title;
           inherit (config.icedos.ai-tools) rules;
 
-          claudeViewSkills = config.icedos.ai-tools.agent-views.claude-code.skills;
-          claudeGlobalPlugins = config.icedos.ai-tools.per-agent.claude-code.globalPlugins;
-          claudePerAgentPlugins = config.icedos.ai-tools.per-agent.claude-code.plugins;
+          claudeViewSkills = config.icedos.ai-tools.agents.views.claude-code.skills;
+          claudeGlobalPlugins = config.icedos.ai-tools.agents.pool.claude-code.globalPlugins;
+          claudePerAgentPlugins = config.icedos.ai-tools.agents.pool.claude-code.plugins;
 
           # Prune stale claude session data during `icedos gc` in nh clean style.
           claudeGcHook = ''
@@ -337,16 +337,16 @@ in
         in
         {
           # Rule 1 (core/AGENTS.md): fill every normal user so marketplaces get their defaults.
-          icedos.ai-tools.claude-code.users = icedosLib.users.genDefaults {
+          icedos.ai-tools.agents.claude-code.users = icedosLib.users.genDefaults {
             inherit (config.icedos) users;
           };
 
-          icedos.ai-tools.per-agent.claude-code = {
-            excludeSkills = config.icedos.ai-tools.claude-code.excludeSkills;
-            skills = config.icedos.ai-tools.claude-code.skills;
+          icedos.ai-tools.agents.pool.claude-code = {
+            excludeSkills = config.icedos.ai-tools.agents.claude-code.excludeSkills;
+            skills = config.icedos.ai-tools.agents.claude-code.skills;
           };
 
-          icedos.ai-tools.agent-launch.agents.claude = {
+          icedos.ai-tools.integrations.agent-launch.agents.claude = {
             command = lib.mkDefault [ "claude" ];
             resumeArgs = lib.mkDefault [
               "--resume"
@@ -357,7 +357,7 @@ in
           };
 
           # `icedos gc` prunes stale claude session data per user (unshade-style).
-          icedos.system.gc.hooks.postGc = mkIf config.icedos.ai-tools.claude-code.includeInIcedosGc [
+          icedos.system.gc.hooks.postGc = mkIf config.icedos.ai-tools.agents.claude-code.includeInIcedosGc [
             claudeGcHook
           ];
 

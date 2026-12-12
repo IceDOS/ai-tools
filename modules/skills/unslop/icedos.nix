@@ -59,7 +59,7 @@ in
               }) cfg.autoload
             );
 
-            per-agent.claude-code = lib.mkIf (has "claude-code") {
+            agents.pool.claude-code = lib.mkIf (has "claude-code") {
               excludeSkills = cfg.skills;
             };
           };

@@ -20,12 +20,12 @@ in
     enable = mkBoolOption { default = defaults.enable; };
     autoload = mkBoolOption { default = defaults.autoload; };
     maxDepth = mkIntBetweenOption {
-      path = "icedos.ai-tools.opencode.extensions.recursive-language-models.maxDepth";
+      path = "icedos.ai-tools.agents.opencode.extensions.recursive-language-models.maxDepth";
       source = ../config.toml;
       default = defaults.maxDepth;
     } 0 10;
     maxParallel = mkIntBetweenOption {
-      path = "icedos.ai-tools.opencode.extensions.recursive-language-models.maxParallel";
+      path = "icedos.ai-tools.agents.opencode.extensions.recursive-language-models.maxParallel";
       source = ../config.toml;
       default = defaults.maxParallel;
     } 1 64;
@@ -34,7 +34,7 @@ in
     snapshots = mkBoolOption { default = defaults.snapshots; };
     includeInIcedosGc = mkBoolOption { default = defaults.includeInIcedosGc; };
     retentionDays = mkIntBetweenOption {
-      path = "icedos.ai-tools.opencode.extensions.recursive-language-models.retentionDays";
+      path = "icedos.ai-tools.agents.opencode.extensions.recursive-language-models.retentionDays";
       source = ../config.toml;
       default = defaults.retentionDays;
     } 1 3650;

@@ -4,7 +4,7 @@ fetchDependencies = false
 modules = ["signal-mcp"]
 
 # Placeholder so the required-operator assertion passes in CI.
-[icedos.ai-tools.signal-mcp]
+[icedos.ai-tools.mcp.signal-mcp]
 operator = "+10000000000"
 
 [icedos.system]

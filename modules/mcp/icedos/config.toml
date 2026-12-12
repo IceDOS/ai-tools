@@ -1,4 +1,4 @@
-[icedos.ai-tools.mcp-server]
+[icedos.ai-tools.mcp.icedos]
 # Tool-call timeout in milliseconds for agents that honour it. Rebuilds run long.
 timeout = 3600000
 
@@ -9,7 +9,7 @@ gatewayMode = "per-agent"
 # (e.g. "user@192.168.1.50"), in priority order. "local" places this PC in that
 # order; without it this PC comes first. The hosts need Nix with flakes; their
 # users need not be trusted.
-[icedos.ai-tools.mcp-server.build]
+[icedos.ai-tools.mcp.icedos.build]
 hosts = []
 # Let shell_run sync a dir to a host and run commands there outside the Nix
 # sandbox, under /tmp/icedos-mcp-<user>/. Off keeps shell_run on this PC.
@@ -22,7 +22,7 @@ pressureLimit = 20
 # Secondary drives for storage_pick and drive Nix stores, mount = "random" (SSD)
 # or "sequential" (HDD). Dumps go in <mount>/ai-dump/<project>/, drive stores in
 # <mount>/ai-dump/nix-store.
-[icedos.ai-tools.mcp-server.storage]
+[icedos.ai-tools.mcp.icedos.storage]
 drives = {}
 # Drive order for storage_pick and nix_build store="auto": mounts, plus "host"
 # for the host /nix/store. Unlisted mounts come after the listed ones; without
@@ -38,7 +38,7 @@ maxFlakeCopyMb = 200
 
 # Skills for this module, name = full SKILL.md content. Added to the shared
 # icedos.ai-tools.skills.pool, so every agent loads them.
-[icedos.ai-tools.mcp-server.skills]
+[icedos.ai-tools.mcp.icedos.skills]
 icedos-mcp = """
 ---
 name: icedos-mcp
@@ -103,7 +103,7 @@ To test a sandbox config in a throwaway VM without touching the live system, cal
 
 For any heavy Nix build outside `rebuild` (compilers, kernels, browsers, VM tests, anything over a few minutes), use `nix_build` with `host="auto"` and a `need_gb` estimate. Small builds and evaluations use `host="local"`.
 
-- `host="auto"` calls `build_hosts`, which probes this PC and every host in `icedos.ai-tools.mcp-server.build.hosts`. That list is in priority order, and a `"local"` entry places this PC (first when absent). It picks the qualifying entry with the fewest running builds, then the earliest in the list. This PC qualifies when it is not busy. Call `build_hosts` yourself to see why.
+- `host="auto"` calls `build_hosts`, which probes this PC and every host in `icedos.ai-tools.mcp.icedos.build.hosts`. That list is in priority order, and a `"local"` entry places this PC (first when absent). It picks the qualifying entry with the fewest running builds, then the earliest in the list. This PC qualifies when it is not busy. Call `build_hosts` yourself to see why.
 - A build picks its store with `store="auto"` (locally or on a host): the first fit in `storage.priority` (mounts plus `"host"` for the host `/nix/store`, host first when absent). The host store fits builds under `storage.largeGb` that keep the host store (`/` or `/nix/store`) above the reserve; a secondary SSD store (`<mount>/ai-dump/nix-store`) fits when it has room. Pass `store="host"` only when the system or user profile must reference the output. A host reads its drives and priority from `/etc/icedos/mcp-settings.json` (published when mcp-server is enabled there); without it, a host uses only its host store.
 - `nix_build` runs `flake_preflight` on a local flake and refuses one that copies more than `storage.maxFlakeCopyMb` into the store. Fix the dir as the result says. Pass `allow_copy=true` only when the task needs that copy.
 - Pass absolute paths in the installable, e.g. `path:/abs/dir#pkg`. The server's working dir is not yours.

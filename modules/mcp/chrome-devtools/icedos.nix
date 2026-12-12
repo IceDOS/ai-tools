@@ -10,10 +10,10 @@ let
     mkStrOption
     ;
 
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.chrome-devtools-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.chrome-devtools;
 in
 {
-  options.icedos.ai-tools.chrome-devtools-mcp = {
+  options.icedos.ai-tools.mcp.chrome-devtools = {
     # Browser binary the server drives. Empty uses nixpkgs chromium.
     executablePath = mkStrOption { default = defaults.executablePath; };
 
@@ -25,7 +25,7 @@ in
 
     # Tool-call timeout in milliseconds for agents that honour it.
     timeout = mkIntBetweenOption {
-      path = "icedos.ai-tools.chrome-devtools-mcp.timeout";
+      path = "icedos.ai-tools.mcp.chrome-devtools.timeout";
       source = ./config.toml;
       default = defaults.timeout;
     } 1000 86400000;
@@ -43,7 +43,7 @@ in
     gatewayMode =
       mkEnumOption
         {
-          path = "icedos.ai-tools.chrome-devtools-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.chrome-devtools.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -66,7 +66,7 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.chrome-devtools-mcp;
+          cfg = config.icedos.ai-tools.mcp.chrome-devtools;
           package = import ./package.nix { inherit pkgs; };
 
           executablePath = if cfg.executablePath != "" then cfg.executablePath else lib.getExe pkgs.chromium;
@@ -78,7 +78,7 @@ in
         {
           environment.systemPackages = [ package ];
 
-          icedos.ai-tools.mcp-servers.chrome-devtools = {
+          icedos.ai-tools.mcp.servers.chrome-devtools = {
             command = lib.getExe package;
             args = [
               "--executable-path=${executablePath}"
@@ -88,7 +88,7 @@ in
             ++ cfg.extraArgs;
             inherit (cfg) timeout;
           };
-          icedos.ai-tools.mcp-gateway-modes.chrome-devtools = lib.mkDefault cfg.gatewayMode;
+          icedos.ai-tools.mcp.gateway.modes.chrome-devtools = lib.mkDefault cfg.gatewayMode;
 
           icedos.ai-tools.skills.pool = lib.mapAttrs (_: lib.mkDefault) (upstream // cfg.skills);
         }

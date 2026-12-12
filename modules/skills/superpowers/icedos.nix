@@ -67,7 +67,7 @@ in
                   false;
               otherDefs = lib.filter (
                 d: d.file != "icedos-superpowers"
-              ) options.icedos.ai-tools.claude-code.users.definitionsWithLocations;
+              ) options.icedos.ai-tools.agents.claude-code.users.definitionsWithLocations;
             in
             builtins.any (
               d:
@@ -98,6 +98,7 @@ in
           ];
 
           # Keys of absent agent modules must be omitted, not set to {}.
+          # `//` is shallow, so every agent key stays inside one `agents` value.
           icedos.ai-tools = {
             skills.pool = lib.mapAttrs (_: lib.mkDefault) (
               import ../../mcp/lib/upstream-skills.nix { inherit lib; } "${src}/skills" cfg.skills
@@ -116,28 +117,31 @@ in
 
             plugins.pool.superpowers = src;
 
-            per-agent = {
-              claude-code = lib.mkIf (has "claude-code") {
-                excludeSkills = cfg.skills;
+            agents = {
+              pool = {
+                claude-code = lib.mkIf (has "claude-code") {
+                  excludeSkills = cfg.skills;
+                };
+                pi-agent = lib.mkIf (has "pi-agent") {
+                  globalPlugins = [ "superpowers" ];
+                  excludeSkills = cfg.skills;
+                };
+                opencode = lib.mkIf (has "opencode") {
+                  globalPlugins = [ "superpowers" ];
+                  excludeSkills = cfg.skills;
+                };
               };
-              pi-agent = lib.mkIf (has "pi-agent") {
-                globalPlugins = [ "superpowers" ];
-                excludeSkills = cfg.skills;
-              };
-              opencode = lib.mkIf (has "opencode") {
-                globalPlugins = [ "superpowers" ];
-                excludeSkills = cfg.skills;
-              };
+            }
+            // lib.optionalAttrs (has "claude-code") {
+              claude-code.users = lib.genAttrs (builtins.attrNames config.icedos.users) (
+                u:
+                lib.optionalAttrs (!hasOfficialMarketplace u) {
+                  marketplaces = [ officialMarketplace ];
+                }
+              );
             };
-          }
-          // lib.optionalAttrs (has "claude-code") {
-            claude-code.users = lib.genAttrs (builtins.attrNames config.icedos.users) (
-              u:
-              lib.optionalAttrs (!hasOfficialMarketplace u) {
-                marketplaces = [ officialMarketplace ];
-              }
-            );
           };
+
         }
       )
     ];

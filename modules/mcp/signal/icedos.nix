@@ -9,10 +9,10 @@ let
     mkStrOption
     ;
 
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.signal-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.signal-mcp;
 in
 {
-  options.icedos.ai-tools.signal-mcp = {
+  options.icedos.ai-tools.mcp.signal-mcp = {
     # Signal number (E.164) of the person the agent talks to.
     operator = mkStrOption { default = defaults.operator; };
 
@@ -27,7 +27,7 @@ in
 
     # Port of the local signal-cli JSON-RPC daemon, started on demand.
     rpcPort = mkIntBetweenOption {
-      path = "icedos.ai-tools.signal-mcp.rpcPort";
+      path = "icedos.ai-tools.mcp.signal-mcp.rpcPort";
       source = ./config.toml;
       default = defaults.rpcPort;
     } 1 65535;
@@ -38,7 +38,7 @@ in
     gatewayMode =
       mkEnumOption
         {
-          path = "icedos.ai-tools.signal-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.signal-mcp.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -61,7 +61,7 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.signal-mcp;
+          cfg = config.icedos.ai-tools.mcp.signal-mcp;
           package = import ./package.nix { inherit pkgs; };
           toArgs = flag: map (value: "${flag}=${value}");
         in
@@ -69,7 +69,7 @@ in
           assertions = [
             {
               assertion = cfg.operator != "";
-              message = "icedos.ai-tools.signal-mcp.operator must be set to a Signal number";
+              message = "icedos.ai-tools.mcp.signal-mcp.operator must be set to a Signal number";
             }
           ];
 
@@ -79,7 +79,7 @@ in
           ];
 
           # Values go through env, since the wrapper starts the daemon before signal-mcp parses flags.
-          icedos.ai-tools.mcp-servers.signal-mcp = {
+          icedos.ai-tools.mcp.servers.signal-mcp = {
             command = lib.getExe package;
             args =
               toArgs "--trusted-recipient" cfg.trustedRecipients ++ toArgs "--trusted-sender" cfg.trustedSenders;
@@ -89,7 +89,7 @@ in
             }
             // lib.optionalAttrs (cfg.account != "") { SIGNAL_MCP_ACCOUNT = cfg.account; };
           };
-          icedos.ai-tools.mcp-gateway-modes.signal-mcp = lib.mkDefault cfg.gatewayMode;
+          icedos.ai-tools.mcp.gateway.modes.signal-mcp = lib.mkDefault cfg.gatewayMode;
 
           icedos.ai-tools.skills.pool = lib.mapAttrs (_: lib.mkDefault) cfg.skills;
         }

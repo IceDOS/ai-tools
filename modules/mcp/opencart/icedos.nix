@@ -8,16 +8,16 @@ let
     mkStrListOption
     mkStrOption
     ;
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.opencart-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.opencart;
 in
 {
-  options.icedos.ai-tools.opencart-mcp = {
+  options.icedos.ai-tools.mcp.opencart = {
     # KEY=value file with secrets such as OPENCART_DB_PASS; "" reads none.
     envFile = mkStrOption { default = defaults.envFile; };
 
     # Tool-call timeout in milliseconds for agents that honour it.
     timeout = mkIntBetweenOption {
-      path = "icedos.ai-tools.opencart-mcp.timeout";
+      path = "icedos.ai-tools.mcp.opencart.timeout";
       source = ./config.toml;
       default = defaults.timeout;
     } 1000 86400000;
@@ -35,7 +35,7 @@ in
     gatewayMode =
       mkEnumOption
         {
-          path = "icedos.ai-tools.opencart-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.opencart.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -58,7 +58,7 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.opencart-mcp;
+          cfg = config.icedos.ai-tools.mcp.opencart;
           package = import ./package.nix { inherit pkgs; };
           shipped = import ../lib/upstream-skills.nix { inherit lib; } ./skills cfg.shippedSkills;
         in
@@ -66,12 +66,12 @@ in
           environment.systemPackages = [ package ];
 
           # Secrets stay out of the store; the wrapper sources OPENCART_ENV_FILE at start.
-          icedos.ai-tools.mcp-servers.opencart = {
+          icedos.ai-tools.mcp.servers.opencart = {
             command = lib.getExe package;
             env = cfg.env // lib.optionalAttrs (cfg.envFile != "") { OPENCART_ENV_FILE = cfg.envFile; };
             inherit (cfg) timeout;
           };
-          icedos.ai-tools.mcp-gateway-modes.opencart = lib.mkDefault cfg.gatewayMode;
+          icedos.ai-tools.mcp.gateway.modes.opencart = lib.mkDefault cfg.gatewayMode;
 
           icedos.ai-tools.skills.pool = lib.mapAttrs (_: lib.mkDefault) (shipped // cfg.skills);
         }

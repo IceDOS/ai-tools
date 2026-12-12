@@ -1,4 +1,4 @@
-[icedos.ai-tools.plesk-mcp]
+[icedos.ai-tools.mcp.plesk]
 # Talks to the Plesk API with env-file credentials, no cwd use.
 gatewayMode = "global"
 
@@ -7,8 +7,8 @@ gatewayMode = "global"
 # envFile = KEY=value file outside the Nix store with PLESK_API_KEY, or
 # PLESK_USERNAME and PLESK_PASSWORD ("" = ~/.config/secrets/plesk-<name>.env),
 # insecure = skip TLS checks and allow http://, timeout = API timeout in seconds.
-[icedos.ai-tools.plesk-mcp.servers]
+[icedos.ai-tools.mcp.plesk.servers]
 
 # Skills for this module, name = full SKILL.md content. Added to the shared
 # icedos.ai-tools.skills.pool.
-[icedos.ai-tools.plesk-mcp.skills]
+[icedos.ai-tools.mcp.plesk.skills]

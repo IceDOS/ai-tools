@@ -64,7 +64,7 @@ in
 
             plugins.pool.ponytail = src;
 
-            per-agent = {
+            agents.pool = {
               claude-code = lib.mkIf (has "claude-code") {
                 excludeSkills = cfg.skills;
               };

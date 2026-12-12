@@ -9,10 +9,10 @@ let
     mkStrListOption
     ;
 
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.basic-memory-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.basic-memory;
 in
 {
-  options.icedos.ai-tools.basic-memory-mcp = {
+  options.icedos.ai-tools.mcp.basic-memory = {
     # Config dir, relative to $HOME (BASIC_MEMORY_CONFIG_DIR).
     configDir = mkNonEmptyStrOption { default = defaults.configDir; };
 
@@ -32,7 +32,7 @@ in
     gatewayMode =
       mkEnumOption
         {
-          path = "icedos.ai-tools.basic-memory-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.basic-memory.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -55,7 +55,7 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.basic-memory-mcp;
+          cfg = config.icedos.ai-tools.mcp.basic-memory;
 
           # Set in the wrapper so the CLI and the MCP server agree, whoever launches them. Env wins.
           package = import ./package.nix {
@@ -74,11 +74,11 @@ in
         {
           environment.systemPackages = [ package ];
 
-          icedos.ai-tools.mcp-servers.basic-memory = {
+          icedos.ai-tools.mcp.servers.basic-memory = {
             command = lib.getExe package;
             args = [ "mcp" ];
           };
-          icedos.ai-tools.mcp-gateway-modes.basic-memory = lib.mkDefault cfg.gatewayMode;
+          icedos.ai-tools.mcp.gateway.modes.basic-memory = lib.mkDefault cfg.gatewayMode;
 
           icedos.ai-tools.skills.pool = lib.mapAttrs (_: lib.mkDefault) (upstream // cfg.skills);
         }

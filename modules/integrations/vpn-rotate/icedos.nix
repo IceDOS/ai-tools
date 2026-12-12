@@ -2,18 +2,18 @@
 
 let
   inherit (icedosLib) mkIntBetweenOption mkStrListOption;
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.vpn-rotate;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.integrations.vpn-rotate;
 
   int =
     key:
     mkIntBetweenOption {
-      path = "icedos.ai-tools.vpn-rotate.${key}";
+      path = "icedos.ai-tools.integrations.vpn-rotate.${key}";
       source = ./config.toml;
       default = defaults.${key};
     };
 in
 {
-  options.icedos.ai-tools.vpn-rotate = {
+  options.icedos.ai-tools.integrations.vpn-rotate = {
     countries = mkStrListOption { default = defaults.countries; };
     excludedCountries = mkStrListOption { default = defaults.excludedCountries; };
     cooldownSeconds = int "cooldownSeconds" 0 86400;
@@ -35,7 +35,7 @@ in
         }:
 
         let
-          vpnPkgs = import ./package.nix { inherit lib pkgs; } config.icedos.ai-tools.vpn-rotate;
+          vpnPkgs = import ./package.nix { inherit lib pkgs; } config.icedos.ai-tools.integrations.vpn-rotate;
         in
         {
           nixpkgs.overlays = [

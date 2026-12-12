@@ -11,10 +11,10 @@ let
     mkSubmoduleAttrsOption
     ;
 
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.plesk-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.plesk;
 in
 {
-  options.icedos.ai-tools.plesk-mcp = {
+  options.icedos.ai-tools.mcp.plesk = {
     # Plesk servers, one MCP server named "plesk-<name>" each.
     servers = mkSubmoduleAttrsOption { default = defaults.servers; } {
       # Base URL, port included.
@@ -28,7 +28,7 @@ in
 
       # API timeout in seconds.
       timeout = mkIntBetweenOption {
-        path = "icedos.ai-tools.plesk-mcp.servers.<name>.timeout";
+        path = "icedos.ai-tools.mcp.plesk.servers.<name>.timeout";
         source = ./config.toml;
         default = 300;
       } 1 86400;
@@ -40,7 +40,7 @@ in
     gatewayMode =
       mkEnumOption
         {
-          path = "icedos.ai-tools.plesk-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.plesk.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -63,14 +63,14 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.plesk-mcp;
+          cfg = config.icedos.ai-tools.mcp.plesk;
           package = import ./package.nix { inherit pkgs; };
         in
         {
           environment.systemPackages = [ package ];
 
           # Credentials stay out of the store; the wrapper sources PLESK_ENV_FILE at start.
-          icedos.ai-tools.mcp-servers = lib.mapAttrs' (
+          icedos.ai-tools.mcp.servers = lib.mapAttrs' (
             name: server:
             lib.nameValuePair "plesk-${name}" {
               command = lib.getExe package;
@@ -87,7 +87,7 @@ in
             }
           ) cfg.servers;
 
-          icedos.ai-tools.mcp-gateway-modes = lib.mapAttrs' (
+          icedos.ai-tools.mcp.gateway.modes = lib.mapAttrs' (
             name: _: lib.nameValuePair "plesk-${name}" (lib.mkDefault cfg.gatewayMode)
           ) cfg.servers;
 

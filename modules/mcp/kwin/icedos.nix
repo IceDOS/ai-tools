@@ -2,10 +2,10 @@
 
 let
   inherit (icedosLib) mkAttrsOfOption mkEnumOption mkStrListOption;
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.kwin-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.kwin-mcp;
 in
 {
-  options.icedos.ai-tools.kwin-mcp = {
+  options.icedos.ai-tools.mcp.kwin-mcp = {
     # Skills read from the packaged source (integrations/claude-code/skills).
     upstreamSkills = mkStrListOption { default = defaults.upstreamSkills; };
 
@@ -16,7 +16,7 @@ in
     gatewayMode =
       mkEnumOption
         {
-          path = "icedos.ai-tools.kwin-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.kwin-mcp.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -39,7 +39,7 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.kwin-mcp;
+          cfg = config.icedos.ai-tools.mcp.kwin-mcp;
           package = import ./package.nix { inherit pkgs; };
 
           upstream = import ../lib/upstream-skills.nix {
@@ -48,8 +48,8 @@ in
         in
         {
           environment.systemPackages = [ package ];
-          icedos.ai-tools.mcp-servers.kwin-mcp.command = lib.getExe package;
-          icedos.ai-tools.mcp-gateway-modes.kwin-mcp = lib.mkDefault cfg.gatewayMode;
+          icedos.ai-tools.mcp.servers.kwin-mcp.command = lib.getExe package;
+          icedos.ai-tools.mcp.gateway.modes.kwin-mcp = lib.mkDefault cfg.gatewayMode;
           icedos.ai-tools.skills.pool = lib.mapAttrs (_: lib.mkDefault) (upstream // cfg.skills);
         }
       )

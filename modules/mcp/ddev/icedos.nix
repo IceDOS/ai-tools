@@ -2,13 +2,13 @@
 
 let
   inherit (icedosLib) mkAttrsOfOption mkEnumOption mkIntBetweenOption;
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.ddev-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.ddev;
 in
 {
-  options.icedos.ai-tools.ddev-mcp = {
+  options.icedos.ai-tools.mcp.ddev = {
     # Tool-call timeout in milliseconds for agents that honour it.
     timeout = mkIntBetweenOption {
-      path = "icedos.ai-tools.ddev-mcp.timeout";
+      path = "icedos.ai-tools.mcp.ddev.timeout";
       source = ./config.toml;
       default = defaults.timeout;
     } 1000 86400000;
@@ -19,7 +19,7 @@ in
     gatewayMode =
       mkEnumOption
         {
-          path = "icedos.ai-tools.ddev-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.ddev.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -42,17 +42,17 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.ddev-mcp;
+          cfg = config.icedos.ai-tools.mcp.ddev;
           package = import ./package.nix { inherit pkgs; };
         in
         {
           environment.systemPackages = [ package ];
 
-          icedos.ai-tools.mcp-servers.ddev = {
+          icedos.ai-tools.mcp.servers.ddev = {
             command = lib.getExe package;
             inherit (cfg) timeout;
           };
-          icedos.ai-tools.mcp-gateway-modes.ddev = lib.mkDefault cfg.gatewayMode;
+          icedos.ai-tools.mcp.gateway.modes.ddev = lib.mkDefault cfg.gatewayMode;
 
           icedos.ai-tools.skills.pool = lib.mapAttrs (_: lib.mkDefault) cfg.skills;
         }

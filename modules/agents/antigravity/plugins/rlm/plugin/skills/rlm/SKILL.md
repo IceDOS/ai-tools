@@ -9,4 +9,4 @@ Map the user's `/rlm` arguments to one rlm plugin tool call, then report its out
 - `depth <n>`: call `rlm_set_depth` with `depth` set to n.
 - `children`: call `rlm_children`.
 
-RLM mode cannot be toggled inside a session. To start in RLM mode, run `agy --agent rlm`, or enable `icedos.ai-tools.antigravity.extensions.recursive-language-models.autoload`.
+RLM mode cannot be toggled inside a session. To start in RLM mode, run `agy --agent rlm`, or enable `icedos.ai-tools.agents.antigravity.extensions.recursive-language-models.autoload`.

@@ -1,7 +1,7 @@
 { icedosLib, lib, ... }:
 
 {
-  options.icedos.ai-tools.alimit.users =
+  options.icedos.ai-tools.integrations.alimit.users =
     let
       inherit (lib) importTOML;
 
@@ -15,7 +15,7 @@
         mkSubmoduleAttrsOption
         ;
 
-      inherit ((importTOML ./config.toml).icedos.ai-tools.alimit.users.username)
+      inherit ((importTOML ./config.toml).icedos.ai-tools.integrations.alimit.users.username)
         alertTimeout
         alertTransient
         alertUrgency
@@ -42,7 +42,7 @@
       alertUrgency =
         mkEnumOption
           {
-            path = "icedos.ai-tools.alimit.users.username.alertUrgency";
+            path = "icedos.ai-tools.integrations.alimit.users.username.alertUrgency";
             source = ./config.toml;
             default = alertUrgency;
           }
@@ -54,7 +54,7 @@
 
       # Seconds on screen; 0 means "until dismissed".
       alertTimeout = mkIntBetweenOption {
-        path = "icedos.ai-tools.alimit.users.username.alertTimeout";
+        path = "icedos.ai-tools.integrations.alimit.users.username.alertTimeout";
         source = ./config.toml;
         default = alertTimeout;
       } 0 300;
@@ -89,7 +89,7 @@
             replaceStrings
             ;
 
-          alimitUsers = config.icedos.ai-tools.alimit.users;
+          alimitUsers = config.icedos.ai-tools.integrations.alimit.users;
           alimitPkg = pkgs.callPackage ./package.nix { };
           alimit = lib.getExe alimitPkg;
           hasPiAgent = icedosLib.hasModule {
@@ -103,7 +103,7 @@
 
           # cost-footer already shows the opencode-go plan rows.
           piAgentSkip = optional (
-            hasPiAgent && config.icedos.ai-tools.pi-agent.extensions.meters.cost
+            hasPiAgent && config.icedos.ai-tools.agents.pi-agent.extensions.meters.cost
           ) "opencode-go";
 
           piAgentExtension =
@@ -148,23 +148,26 @@
           };
         in
         {
+          # `//` is shallow, so every agent key stays inside one `agents` value.
           icedos.ai-tools = {
-            alimit.users = icedosLib.users.genDefaults {
+            integrations.alimit.users = icedosLib.users.genDefaults {
               inherit (config.icedos) users;
             };
-          }
-          // optionalAttrs hasPiAgent {
-            pi-agent.extensions.inline.alimit = mkIf (any (u: u.statusLine) (attrValues alimitUsers)) (
-              mkDefault piAgentExtension
-            );
-          }
-          // optionalAttrs hasOpencode {
-            opencode.cli.plugins = mkIf (any (u: u.statusLine) (attrValues alimitUsers)) [
-              {
-                package = "${alimitOpencodePlugin}";
-                options = { };
+
+            agents =
+              optionalAttrs hasPiAgent {
+                pi-agent.extensions.inline.alimit = mkIf (any (u: u.statusLine) (attrValues alimitUsers)) (
+                  mkDefault piAgentExtension
+                );
               }
-            ];
+              // optionalAttrs hasOpencode {
+                opencode.cli.plugins = mkIf (any (u: u.statusLine) (attrValues alimitUsers)) [
+                  {
+                    package = "${alimitOpencodePlugin}";
+                    options = { };
+                  }
+                ];
+              };
           };
 
           icedos.system.toolset.commands = mkIf (alimitUsers != { }) [

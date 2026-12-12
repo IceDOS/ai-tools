@@ -5,9 +5,9 @@ let
   available = lib.attrNames (lib.filterAttrs (_: t: t == "directory") (builtins.readDir ./.));
 in
 {
-  options.icedos.ai-tools.code-intelligence.languages =
+  options.icedos.ai-tools.integrations.code-intelligence.languages =
     let
-      inherit ((lib.importTOML ./config.toml).icedos.ai-tools.code-intelligence) languages;
+      inherit ((lib.importTOML ./config.toml).icedos.ai-tools.integrations.code-intelligence) languages;
     in
     icedosLib.mkStrListOption { default = languages; };
 
@@ -18,7 +18,7 @@ in
         { config, lib, ... }:
 
         let
-          inherit (config.icedos.ai-tools.code-intelligence) languages;
+          inherit (config.icedos.ai-tools.integrations.code-intelligence) languages;
 
           # Upstream names are bare languages (nix, python); prefix them to avoid clashes.
           skillName = lang: "code-intelligence-${lang}";

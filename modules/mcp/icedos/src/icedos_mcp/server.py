@@ -1479,7 +1479,7 @@ async def build_hosts(need_gb: float = 0) -> str:
     """Check whether a heavy build should run on this PC or a remote build host.
 
     Probes this PC (load, CPU and IO pressure) and every host in
-    icedos.ai-tools.mcp-server.build.hosts over ssh (cores, load, free space on
+    icedos.ai-tools.mcp.icedos.build.hosts over ssh (cores, load, free space on
     /nix/store). This PC counts as busy when its 1 minute load is above its core
     count or a `some avg10` pressure is above the limit. A host qualifies when its
     load is below half its cores and it has the minimum free space plus need_gb.
@@ -1725,7 +1725,7 @@ async def shell_run(
         if host not in cfg["hosts"]:
             return _err("bad_args", f"unknown host {host!r}; configured hosts: {', '.join(cfg['hosts']) or 'none'}")
         if not cfg["remoteExec"]:
-            return _err("bad_args", "running commands on a host needs icedos.ai-tools.mcp-server.build.remoteExec = true")
+            return _err("bad_args", "running commands on a host needs icedos.ai-tools.mcp.icedos.build.remoteExec = true")
     if fetch and host == remote.LOCAL:
         fetch = []
     drv, err = await shells.env_drv(packages, flake, insecure)

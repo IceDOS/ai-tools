@@ -1,4 +1,4 @@
-[icedos.ai-tools.alimit.users.username]
+[icedos.ai-tools.integrations.alimit.users.username]
 # Seconds between polls; 180 is the Claude usage endpoint's rate-limit floor.
 interval = 180
 alerts = true

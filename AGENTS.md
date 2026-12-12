@@ -24,8 +24,10 @@ AI agents, local model servers and their glue: `claude-code`, `antigravity`, `pi
 `code-intelligence` (per-language LSP skills).
 
 ## Namespace
-Every option here lives under `icedos.ai-tools`: the shared `rules`, `skills.pool`, `mcp-servers` and
-`mcp-gateway-modes`, and one attrset per module (`icedos.ai-tools.pi-agent`, ...).
+Every option here lives under `icedos.ai-tools`, grouped by kind: `mcp.*` (the gateway and the MCP
+servers), `agents.*` (the four agent modules plus the shared `agents.pool`/`agents.views`), and
+`integrations.*`, next to the shared `rules`, `skills.pool` and `plugins.pool`. Each module owns one
+attrset (`icedos.ai-tools.mcp.rea`, `icedos.ai-tools.agents.pi-agent`, `icedos.ai-tools.integrations.alimit`, ...).
 
 ## Layout
 `modules/<category>/<name>/{icedos.nix,config.toml}`; `flake.nix` exposes them via
@@ -46,22 +48,24 @@ shared Nix helpers) and `integrations` (agent-launch, ai-accounts, alimit, code-
 - `icedos.ai-tools.skills.pool` — name = full SKILL.md. Lands in the shared on-disk tree at
   `${config.xdg.dataHome}/icedos/agents` (`~/.local/share/icedos/agents`) containing `global/`,
   `per-agent/<agent>/` and `view/<agent>/skills/` (merged global + per-agent, per-agent wins,
-  minus that agent's `excludeSkills`). The whole root is one store derivation (`agents-dir`)
+  minus that agent's `excludeSkills`). The whole root is one store derivation (`agents.dir`)
   linked by one Home Manager `xdg.dataFile."icedos/agents"` entry, so rebuilds swap it
   atomically and removed entries vanish. Fan-out: antigravity, Claude Code and opencode link
   per entry into `view/<agent>/skills/<name>` (never a whole-dir link; user-installed skills
   live in `~/.claude/skills`), while pi-agent lists `view/pi-agent/skills` in `settings.json`.
   Claude marketplace plugins stay per user in HM scope.
 - `icedos.ai-tools.plugins.pool` — name = store path. Global plugin storage, not auto-loaded;
-  agents load only the global plugins listed in `per-agent.<agent>.globalPlugins`.
-- `icedos.ai-tools.per-agent.<agent>` — `{ skills, plugins, globalPlugins, excludeSkills }`
-  for `claude-code`, `antigravity`, `opencode`, and `pi-agent`. Agent options feed into them
+  agents load only the global plugins listed in `agents.pool.<agent>.globalPlugins`.
+- `icedos.ai-tools.agents.pool.<agent>` — `{ skills, plugins, globalPlugins, excludeSkills }`
+  for `claude-code`, `antigravity`, `opencode`, and `pi-agent`. The declared defaults are empty;
+  each agent module publishes its own from its options
   (`claude-code.{skills,excludeSkills}`, `antigravity.{skills,excludeSkills}`,
-  `opencode.{skills,excludeSkills}`, `pi-agent.skills.{extra-builtin,exclude}`). Skill modules
+  `opencode.{skills,excludeSkills}`, `pi-agent.skills.{extra-builtin,exclude}`), so set those,
+  not the pool. Skill modules
   (`superpowers`, `ponytail`, `unslop`) pin upstream release tags in `source.json` via an
-  `update.sh` updater, and set `per-agent.<agent>.{globalPlugins,excludeSkills}` under
-  `lib.mkIf (has ...)` inside one `per-agent` attrset (a shallow `//` across agents drops all but
-  the last). `icedos.ai-tools.agent-views.<agent>.skills` (internal read-only) exposes the computed
+  `update.sh` updater, and set `agents.pool.<agent>.{globalPlugins,excludeSkills}` under
+  `lib.mkIf (has ...)` inside one `agents.pool` attrset (a shallow `//` across agents drops all but
+  the last). `icedos.ai-tools.agents.views.<agent>.skills` (internal read-only) exposes the computed
   list of view skill names for agent modules to link per entry.
 - State ledgers: pi-agent tracks `.icedos-settings-paths.json` (drops removed settings paths) and
   `.icedos-packages.json` (uninstalls removed npm packages `--offline`); opencode tracks
@@ -69,14 +73,14 @@ shared Nix helpers) and `integrations` (agent-launch, ai-accounts, alimit, code-
   and the first run deletes nothing.
 - Non-agent modules (`llamacpp`, `ollama` and the `mcp` modules) have a `skills`
   option that adds to `icedos.ai-tools.skills.pool`, so a skill ships with the module it documents.
-- `icedos.ai-tools.mcp-servers` — name = `programs.mcp.servers` entry. `default` gives every hm
+- `icedos.ai-tools.mcp.servers` — name = `programs.mcp.servers` entry. `default` gives every hm
   user these servers (mkDefault per entry, so a same-named `programs.mcp.servers` entry wins),
   which every agent module reads, and writes `/etc/mcp/servers.json` (`{"mcpServers": ...}`,
   remote ones with `type = "http"`) for agents outside Home Manager.
 
 ## MCP modules
 - Each one packages its server as a real derivation, puts it on the system PATH, registers it
-  in `mcp-servers` under the server name agents already use (`basic-memory`, `chrome-devtools`,
+  in `mcp.servers` under the server name agents already use (`basic-memory`, `chrome-devtools`,
   `aws-mcp`, `context7`, `ddev`, `icedos`, `kwin-mcp`, `nixos`, `opencart`, `pagespeed-insights`, `rea`, `signal-mcp`) and ships
   its skills. `plesk-mcp` instead registers one `plesk-<name>` entry per `servers.<name>`, and its
   wrapper sources the credentials from `PLESK_ENV_FILE`, so they stay out of the store.
@@ -84,8 +88,8 @@ shared Nix helpers) and `integrations` (agent-launch, ai-accounts, alimit, code-
   `pagespeed-insights-mcp` reads `GOOGLE_API_KEY` from `GOOGLE_API_KEY_FILE` (`apiKeyFile`).
 - Every module with a local process also declares `gatewayMode` (`global`, `per-agent` or `stdio`) in its
   own `config.toml`, with a one-line reason, and mirrors it to
-  `icedos.ai-tools.mcp-gateway-modes.<server>` (as a `lib.mkDefault`, so a user value wins) where it
-  registers the `mcp-servers` entry. `context7-mcp` is a remote url, so it has none; `plesk-mcp` applies
+  `icedos.ai-tools.mcp.gateway.modes.<server>` (as a `lib.mkDefault`, so a user value wins) where it
+  registers the `mcp.servers` entry. `context7-mcp` is a remote url, so it has none; `plesk-mcp` applies
   one mode to every `plesk-<name>` it registers.
 - Skills that upstream ships come from the package source: `upstreamSkills` lists the names,
   `lib/upstream-skills.nix` reads `SKILL.md` and appends `references/*.md`. They read
@@ -117,30 +121,30 @@ shared Nix helpers) and `integrations` (agent-launch, ai-accounts, alimit, code-
 
 - `mcp-gateway` serves the stdio servers over streamable HTTP from one per-user service
   (`systemd.user.services.icedos-mcp-gateway`, `graphical-session.target`), so agents connect instead of
-  each starting a copy. It names no servers itself: it reads `icedos.ai-tools.mcp-gateway-modes`, which
+  each starting a copy. It names no servers itself: it reads `icedos.ai-tools.mcp.gateway.modes`, which
   each MCP module fills in from its `gatewayMode`. `global` keeps one child for every agent, `per-agent`
   one child per MCP session, and `stdio` (the default, and the only choice for remote-url servers)
   leaves the entry alone. `default` turns each routed registry entry into `{ type = "http"; url = ...; }` from
-  `icedos.ai-tools.mcp-http-endpoints` (mkDefault per entry, port `7800`, alias `icedos-mcps` added to
+  `icedos.ai-tools.mcp.endpoints` (mkDefault per entry, port `7800`, alias `icedos-mcps` added to
   `networking.hosts` for 127.0.0.1), and the daemon spawns the registry's own `command`/`args`/`env`,
-  so routing never touches a module. `mcp-gateway-modes` is a normal option, and a module's value is only
+  so routing never touches a module. `mcp.gateway.modes` is a normal option, and a module's value is only
   a default, so a user config routes its own server — or flips a shipped one — without a module:
   ```toml
-  [icedos.ai-tools.mcp-servers.my-server]
+  [icedos.ai-tools.mcp.servers.my-server]
   command = "my-server"
   args = [ "serve" ]
 
-  [icedos.ai-tools.mcp-gateway-modes]
+  [icedos.ai-tools.mcp.gateway.modes]
   my-server = "per-agent"
   rea = "per-agent" # ships as stdio
   ```
-  Only what `mcp-servers` registers is routed: entries added straight to `programs.mcp.servers` (per hm
+  Only what `mcp.servers` registers is routed: entries added straight to `programs.mcp.servers` (per hm
   user) stay outside the gateway.
   A mode naming a server nothing registers (a module name like `rea-mcp` instead of `rea`, say), or a
   non-`stdio` mode on a url entry, fails the build with an assertion instead of being dropped silently.
 
 ## Agent registry
-`agent-launch` owns `icedos.ai-tools.agent-launch.agents.<name>` (`command`, `label`,
+`agent-launch` owns `icedos.ai-tools.integrations.agent-launch.agents.<name>` (`command`, `label`,
 `resumeArgs`, `locator`) and the `agent-launch` fzf picker. Every agent module lists it in
 `meta.dependencies` and registers itself there. Don't set `zed.terminalInitCommand` from an
 agent module: zed's agent bridge extends agent-launch and reads this registry.
@@ -158,7 +162,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
 - `pi-agent`: upstream pi (`pkgs.pi-coding-agent`) wrapped to use `$XDG_CONFIG_HOME/pi-agent`
   (`settings.dataDir`) and to refuse `pi update`. Nix owns `mcp.json` (from `programs.mcp.servers`,
   `timeout = settings.mcpCallTimeout`) and `APPEND_SYSTEM.md`, so `pi mcp add` cannot write there;
-  add servers to `icedos.ai-tools.mcp-servers` instead. Activation (`lib/seed.sh`) merges the managed
+  add servers to `icedos.ai-tools.mcp.servers` instead. Activation (`lib/seed.sh`) merges the managed
   keys into pi's `settings.json` and replaces each `settings.providers` entry in `models.json`, keeping
   everything else pi wrote. `auth.json` is never written; sign in with `/login`.
   Extensions are store paths listed in the managed `settings.json` `extensions` key, in order:
@@ -226,7 +230,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   footer. `includeInIcedosGc` prunes `sessions/*/*.jsonl` and pi-rlm snapshots older than `sessionRetentionDays`.
   With kde's `vigor` module, unset `meters.power` values come from vigor's tariff, `gpuIdleWatts` and `windows`.
   `agent-launch` registers locator `pi-agent`, which zed's bridge resolves from pi's per-cwd session dirs.
-- `antigravity`: owns `icedos.ai-tools.antigravity.users.<name>`. agy hardcodes `$HOME/.gemini`, so its package's `agy` runs `agy_home.py`, which sets `HOME` to a symlink farm of `~` (`~/.local/state/icedos/antigravity/home`, built by ai-accounts' `mirror.sync` on each launch) whose `.gemini` links to `~/.local/share/gemini`; a home that already has `.gemini` (an ai-accounts account, a nested agy) is left alone. Every process agy starts inherits that `HOME`, and a new top-level entry one of them creates lands in the farm, not `~`. Code outside agy reads `~/.local/share/gemini` directly, and ai-accounts gets it as `dataDir`. The `rlm` plugin (`modules/agents/antigravity/plugins/rlm/`, powered by the shared server in `modules/mcp/rlm/`, enabled via `extensions.recursive-language-models.enable`) ports pi-rlm to agy. It packages the unmodified `rlm_kernel.py` pinned from `@florianguyonnet/pi-rlm` alongside the `rlm_mcp` server and links `~/.config/gemini/plugins/rlm`. When `extensions.recursive-language-models.autoload` is true, the `agy` wrapper appends `--agent rlm`. Child agents run headless via `agy -p --agent rlm --output-format stream-json`; the kernel preamble adds `rlm_batch(prompts)`, one `rlm_batch_request` that the host fans out over a thread pool of `maxParallel` children per call (shared with opencode, since both use `modules/mcp/rlm/`; upstream `rlm()` stays serial). Children are logged to `<dataDir>/children/<session>/<id>.jsonl`. The CLI and server exchange metadata through `sessions/<pid>.json`. Kernel data variables are pickled after each cell and restored when a conversation resumes; the postGc hook prunes old snapshots, child logs and harness notes. The `/refine` harness records persistent prompt and memory notes injected during session start. Running children show live in the terminal title (`· 3 rlm d1:2 d2:1`, per depth from each start record, counted by `tool_state.py` from the child logs via `ANTIGRAVITY_RLM_DATA_DIR`) and as a status-bar snapshot, since agy never redraws the bar during a tool call, and the timer names an MCP call `<ServerName>/<ToolName>` (`rlm_kernel/ipython`) instead of `call_mcp_tool`; a log whose start-record `pid` (the rlm server) is gone counts as ended. `/rlm-children` is answered by the plugin's PreInvocation hook with an `errorMessage` plus `terminate`, so it costs no model turn; `/rlm-children <id>` (or `#seq` or a unique prefix) posts a child transcript; plugin skills arrive namespaced (`/rlm:rlm-children`), and agy 1.5.12 still drops a whole hook result whose `systemMessage` carries any metadata, even the documented `metadata.user_markdown` (log: `panicked: type mismatch`). `/agents` switches to rlm by forking the conversation. In agy RLM mode, `run_workflow` fans out agents using tools or MCP with `type_name="worker"`; the plugin ships the `worker` subagent.
+- `antigravity`: owns `icedos.ai-tools.agents.antigravity.users.<name>`. agy hardcodes `$HOME/.gemini`, so its package's `agy` runs `agy_home.py`, which sets `HOME` to a symlink farm of `~` (`~/.local/state/icedos/antigravity/home`, built by ai-accounts' `mirror.sync` on each launch) whose `.gemini` links to `~/.local/share/gemini`; a home that already has `.gemini` (an ai-accounts account, a nested agy) is left alone. Every process agy starts inherits that `HOME`, and a new top-level entry one of them creates lands in the farm, not `~`. Code outside agy reads `~/.local/share/gemini` directly, and ai-accounts gets it as `dataDir`. The `rlm` plugin (`modules/agents/antigravity/plugins/rlm/`, powered by the shared server in `modules/mcp/rlm/`, enabled via `extensions.recursive-language-models.enable`) ports pi-rlm to agy. It packages the unmodified `rlm_kernel.py` pinned from `@florianguyonnet/pi-rlm` alongside the `rlm_mcp` server and links `~/.config/gemini/plugins/rlm`. When `extensions.recursive-language-models.autoload` is true, the `agy` wrapper appends `--agent rlm`. Child agents run headless via `agy -p --agent rlm --output-format stream-json`; the kernel preamble adds `rlm_batch(prompts)`, one `rlm_batch_request` that the host fans out over a thread pool of `maxParallel` children per call (shared with opencode, since both use `modules/mcp/rlm/`; upstream `rlm()` stays serial). Children are logged to `<dataDir>/children/<session>/<id>.jsonl`. The CLI and server exchange metadata through `sessions/<pid>.json`. Kernel data variables are pickled after each cell and restored when a conversation resumes; the postGc hook prunes old snapshots, child logs and harness notes. The `/refine` harness records persistent prompt and memory notes injected during session start. Running children show live in the terminal title (`· 3 rlm d1:2 d2:1`, per depth from each start record, counted by `tool_state.py` from the child logs via `ANTIGRAVITY_RLM_DATA_DIR`) and as a status-bar snapshot, since agy never redraws the bar during a tool call, and the timer names an MCP call `<ServerName>/<ToolName>` (`rlm_kernel/ipython`) instead of `call_mcp_tool`; a log whose start-record `pid` (the rlm server) is gone counts as ended. `/rlm-children` is answered by the plugin's PreInvocation hook with an `errorMessage` plus `terminate`, so it costs no model turn; `/rlm-children <id>` (or `#seq` or a unique prefix) posts a child transcript; plugin skills arrive namespaced (`/rlm:rlm-children`), and agy 1.5.12 still drops a whole hook result whose `systemMessage` carries any metadata, even the documented `metadata.user_markdown` (log: `panicked: type mismatch`). `/agents` switches to rlm by forking the conversation. In agy RLM mode, `run_workflow` fans out agents using tools or MCP with `type_name="worker"`; the plugin ships the `worker` subagent.
 - `opencode`: built on Home Manager's `programs.opencode`. Declarative settings land in
   `~/.config/opencode/opencode.json` (`settings`) and client TUI configuration in
   `~/.config/opencode/cli.json` (`cli`). Rules from `rules` and `opencode.rules` are concatenated
@@ -273,7 +277,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   (read from `opencode.db` read-only) via `opencode --standalone session delete`, so the background
   service is never started. `agent-launch` registers locator `opencode` (`--session {id}`), which zed's
   bridge resolves from `opencode.db` (`session_v2`, read-only).
-- `claude-code` — owns `icedos.ai-tools.claude-code.users.<name>` (`mkSubmoduleAttrsOption`,
+- `claude-code` — owns `icedos.ai-tools.agents.claude-code.users.<name>` (`mkSubmoduleAttrsOption`,
   filled per normal user via `genDefaults`) and enables `programs.claude-code` for every hm user
   (`enable = lib.mkDefault true`, `enableMcpIntegration = true`). It feeds the shared
   `icedos.ai-tools.{rules,skills}` into `programs.claude-code.{rules,skills}` with mkDefault
@@ -281,7 +285,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   (`[home-manager.users.<name>.programs.claude-code.*]`). MCP servers come from the shared
   `programs.mcp.servers` registry.
   - `marketplaces` — fetcher results are not TOML-expressible, so list them under
-    `[[icedos.ai-tools.claude-code.users.<name>.marketplaces]]` with a `source` enum
+    `[[icedos.ai-tools.agents.claude-code.users.<name>.marketplaces]]` with a `source` enum
     (`fetchFromGitHub`/`fetchFromGitLab`/`fetchgit`/`path`) and that source's fields.
     `path` is copied into the store at eval time, and pure eval forbids host paths there.
   - `claudeAiMcpServers` controls `ENABLE_CLAUDEAI_MCP_SERVERS` (default false); sets default settings (`remoteControlAtStartup`, `autoCompactWindow`, `promptSuggestionEnabled`, `awaySummaryEnabled`, `autoDreamEnabled`, `precomputeCompactionEnabled`, `attribution`) via mkDefault.
@@ -289,7 +293,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
     `tool_timer.py` hooks (SessionStart, UserPromptSubmit, Pre/PostToolUse(Failure), Stop, SessionEnd):
     `"<glyph> <title>"` with a working spinner and tool timer. The text is the transcript's
     `custom-title` (a `/rename`) or else Claude's one-shot `ai-title`; no model call is made for it.
-- `ai-accounts` — **standalone** module that owns `icedos.ai-tools.ai-accounts.users.<name>`
+- `ai-accounts` — **standalone** module that owns `icedos.ai-tools.integrations.ai-accounts.users.<name>`
   (self-materialised via `genDefaults`). `ai-account exec <agent> --` picks an account (flag,
   `AI_ACCOUNT_<AGENT>`, sticky, alimit headroom, `default`) and execs the real binary with
   per-account env. Agent modules wrap their package through `lib/wrap.nix` only when
@@ -308,7 +312,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
     per-account `settings` override can reach other accounts until their next launch re-applies theirs.
   - Antigravity accounts run behind `xdg-dbus-proxy`, which hides `org.freedesktop.secrets` so agy
     stores its token in the account's `~/.gemini`. `antigravity.busTalk` lists the reachable names.
-- `alimit` — **standalone** module that owns `icedos.ai-tools.alimit.users.<name>`
+- `alimit` — **standalone** module that owns `icedos.ai-tools.integrations.alimit.users.<name>`
   (self-materialised via `genDefaults`). One SQLite DB at `~/.local/share/alimit/usage.db`
   holds usage windows keyed `<provider>/<window>` (Claude keeps bare keys). Status lines
   record samples while agents run, and a user timer polls the providers in `providers`
@@ -334,7 +338,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
     refreshes Claude Code's OAuth token.
   - `icedos ai limits` opens the full dashboard. `widget` installs the Plasma applet
     `org.icedos.alimit`.
-- `vpn-rotate` — **standalone** module that owns `icedos.ai-tools.vpn-rotate` and the
+- `vpn-rotate` — **standalone** module that owns `icedos.ai-tools.integrations.vpn-rotate` and the
   `vpn-rotate` user unit that pi-agent and opencode share. Enabling it turns on both agents' hooks;
   each agent keeps only `extensions.vpn-rotate.maxRetries` (pi also `providers`, opencode also the `fallback*` model options).
   - The daemon (`vpn-rotate-service`) listens on a Unix socket and persists server strikes and flags
@@ -357,8 +361,8 @@ Point this repo's `overrideUrl` at the local checkout in the config root
     It sends the same Zen key as pi (`PI_OPENCODE_FREE_API_KEY`, then the unit's `PI_OPENCODE_FREE_API_KEY_FILE`
     from `extensions.opencodeFreeApiKeyFile`, then `opencode auth login`'s key in `opencode.db`), else `public`.
   - `cooldownSeconds` and `maxPerHour` treat 0 as no limit.
-- `agent-relay` — owns `icedos.ai-tools.agent-relay`; the command is `icedos ai relay`. Core pins at `${XDG_STATE_HOME:-~/.local/state}/icedos/agent-relay/pins/<kind>/<session>.txt` keep an agent's relay ID across restarts, keyed by `CLAUDE_CODE_SESSION_ID` (Claude), `getSessionId()` (pi), `rootSessionID` (opencode), and `conversationId` (Antigravity, from `/proc/<pid>/fd` presence lock at MCP start with hook fallback); a pin beats launcher `AGENT_RELAY_ID`. A conversation switch inside one process (Claude or pi `/resume`, agy changing conversation) re-registers under the resumed conversation's pinned ID and group; Claude reports it through a `SessionStart` (`resume`) hook and `session_id` in `UserPromptSubmit`, and the MCP server and agy watcher follow the new ID. Groups live in the state dir (`groups/<gid>.json`), kept across restarts and reboots; legacy runtime groups are moved on first start. A session holds `groups: string[]` (the old single `group` field is folded in on read) and may be in several at once. A group carries an optional `name` (1-32 chars, unique case-insensitively, never shaped like a gid), `created`, `createdBy`; anywhere a gid is accepted its name works too. `link` never merges groups: a shared group is a no-op, otherwise the side that is in exactly one group joins the other's, and an ambiguous side is an error listing the candidates. `relay_group create|join|leave|rename|add|list` and `icedos ai relay group ...` manage them; a group someone created survives being empty (it is pruned only after 30 days empty) so the user can spawn into it, while a link-made group still disappears below two members.
-  - `opencode`: the plugin dir `$out/lib/agent-relay/opencode` (via `icedos.ai-tools.opencode.plugins`), and `agent-relay-mcp opencode` via `opencode.extra-mcp-servers`. opencode runs one shared server for all windows, so identity is per ROOT session: each root session registers lazily with scope = `rootSessionID`, and its ID is pinned in core pins across resumes. The MCP server resolves the caller from `_meta["ai.opencode/sessionID"]`; subagents map to their root via `opencode/roots/<id>.json`, and an unmapped caller gets an error. Delivery uses `ctx.session.synthetic` steer after tool calls and on `experimental.idle`. The relay ID is injected into the system prompt. `session.deleted` retires the ID. Limit: agent-launch's `AGENT_RELAY_ID` can't choose the opencode relay ID.
+- `agent-relay` — owns `icedos.ai-tools.integrations.agent-relay`; the command is `icedos ai relay`. Core pins at `${XDG_STATE_HOME:-~/.local/state}/icedos/agent-relay/pins/<kind>/<session>.txt` keep an agent's relay ID across restarts, keyed by `CLAUDE_CODE_SESSION_ID` (Claude), `getSessionId()` (pi), `rootSessionID` (opencode), and `conversationId` (Antigravity, from `/proc/<pid>/fd` presence lock at MCP start with hook fallback); a pin beats launcher `AGENT_RELAY_ID`. A conversation switch inside one process (Claude or pi `/resume`, agy changing conversation) re-registers under the resumed conversation's pinned ID and group; Claude reports it through a `SessionStart` (`resume`) hook and `session_id` in `UserPromptSubmit`, and the MCP server and agy watcher follow the new ID. Groups live in the state dir (`groups/<gid>.json`), kept across restarts and reboots; legacy runtime groups are moved on first start. A session holds `groups: string[]` (the old single `group` field is folded in on read) and may be in several at once. A group carries an optional `name` (1-32 chars, unique case-insensitively, never shaped like a gid), `created`, `createdBy`; anywhere a gid is accepted its name works too. `link` never merges groups: a shared group is a no-op, otherwise the side that is in exactly one group joins the other's, and an ambiguous side is an error listing the candidates. `relay_group create|join|leave|rename|add|list` and `icedos ai relay group ...` manage them; a group someone created survives being empty (it is pruned only after 30 days empty) so the user can spawn into it, while a link-made group still disappears below two members.
+  - `opencode`: the plugin dir `$out/lib/agent-relay/opencode` (via `icedos.ai-tools.agents.opencode.plugins`), and `agent-relay-mcp opencode` via `opencode.extra-mcp-servers`. opencode runs one shared server for all windows, so identity is per ROOT session: each root session registers lazily with scope = `rootSessionID`, and its ID is pinned in core pins across resumes. The MCP server resolves the caller from `_meta["ai.opencode/sessionID"]`; subagents map to their root via `opencode/roots/<id>.json`, and an unmapped caller gets an error. Delivery uses `ctx.session.synthetic` steer after tool calls and on `experimental.idle`. The relay ID is injected into the system prompt. `session.deleted` retires the ID. Limit: agent-launch's `AGENT_RELAY_ID` can't choose the opencode relay ID.
   - A group has `#all` (implicit, every member) plus channels: `relay_channel create|join|leave|list [--group <gid|name>]`, one `channels/<gid>/<name>.json` each; `relay_send to="#name"` posts to a channel you are in, and resolves in your only group. In several groups, `#name@<gid|name>` picks one and a bare `#name` (or `to="all"`) is an error naming the choices. `to` also takes a comma-separated list of peers and/or `"human"`, one inbox copy and one history line each.
   - The user posts from the web UI (which lists the group's DM threads) and is answered with `to="human"`; a user DM is the thread `dm-<id>-human`, an agent DM `dm-a-b[-c]`, both kept group-independently in `history/dm/dm-*.jsonl` (per-group `history/<gid>/dm-*.jsonl` files are moved in once on start), channel posts in `history/<gid>/ch-<name>.jsonl` (one JSON line per message, pruned hourly to `historyDays`, 30d). `relay_peers` lists every group with its name, each one's channels and peers gone recently; `relay_status` gives the delivery state of what you sent.
   - Moderation: `icedos ai relay pause|resume|kick|ban|unban|delete <id> [--channel <name>] [--group <gid|name>]`. Pause holds delivery to a session and blocks its sends (`moderation.json`), kick drops it from the group or one channel, ban also keeps it out of later links, and delete unregisters, drops its pin and SIGTERMs it only when the recorded process start time still matches. A join appends a `#all` history line; a leave also queues one unread notice per live member and is remembered in `gone.json` for 24h.
@@ -376,5 +380,5 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   skill whose name matches a managed plugin, since home-manager rejects the clash. Neither repo ships
   an Antigravity plugin with hooks, so agy gets only the pooled skills.
 - `code-intelligence` — ships one `code-intelligence-<lang>` skill per folder listed in
-  `icedos.ai-tools.code-intelligence.languages`, plus a `code-intelligence` rule pointing agents
+  `icedos.ai-tools.integrations.code-intelligence.languages`, plus a `code-intelligence` rule pointing agents
   at them. Both land in the shared `skills` and `rules` with mkDefault.

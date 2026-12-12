@@ -1,20 +1,20 @@
 # Additional MCP servers registered exclusively for OpenCode.
-[icedos.ai-tools.opencode.extra-mcp-servers]
+[icedos.ai-tools.agents.opencode.extra-mcp-servers]
 
 # Global rules, name = markdown, merged into ambient context ($XDG_CONFIG_HOME/opencode/AGENTS.md).
-[icedos.ai-tools.opencode.rules]
+[icedos.ai-tools.agents.opencode.rules]
 
 # Global skills, name = full SKILL.md content, written to $XDG_CONFIG_HOME/opencode/skills/<name>/SKILL.md.
-[icedos.ai-tools.opencode.skills]
+[icedos.ai-tools.agents.opencode.skills]
 
 # Keys merged into OpenCode's declarative configuration ($XDG_CONFIG_HOME/opencode/opencode.json).
-[icedos.ai-tools.opencode.settings]
+[icedos.ai-tools.agents.opencode.settings]
 
 # Keys merged into OpenCode's terminal client configuration ($XDG_CONFIG_HOME/opencode/cli.json).
-[icedos.ai-tools.opencode.cli]
+[icedos.ai-tools.agents.opencode.cli]
 
 # Terminal window title configuration for OpenCode.
-[icedos.ai-tools.opencode.terminal-title]
+[icedos.ai-tools.agents.opencode.terminal-title]
 # Whether OpenCode manages the terminal window title via the icedos-status TUI plugin.
 enable = true
 # Idle glyph displayed in the terminal window title.
@@ -23,13 +23,13 @@ idleGlyph = "◫"
 workingGlyphs = ["◰", "◳", "◲", "◱"]
 
 # Background web service configuration for OpenCode (systemd user unit).
-[icedos.ai-tools.opencode.web]
+[icedos.ai-tools.agents.opencode.web]
 # Whether to enable the opencode background web service.
 enable = false
 # Extra arguments passed to `opencode serve`.
 extraArgs = []
 
-[icedos.ai-tools.opencode]
+[icedos.ai-tools.agents.opencode]
 # Whether the launcher shows a desktop entry that opens in the default terminal.
 desktopEntry = false
 
@@ -68,7 +68,7 @@ codeReview = false
 freeReview = false
 
 # OpenCode CLM (Context Language Models) extension: the model curates its own context mirror.
-[icedos.ai-tools.opencode.extensions.context-language-models]
+[icedos.ai-tools.agents.opencode.extensions.context-language-models]
 # Whether to enable opencode-clm.
 enable = false
 # Exact npm version to pin, e.g. "0.5.1"; "" installs the latest release once.
@@ -109,7 +109,7 @@ reasoning = ""
 dumpRequests = ""
 
 # OpenCode RLM (Recursive Language Models) extension: persistent Python REPL kernel and recursive child agents.
-[icedos.ai-tools.opencode.extensions.recursive-language-models]
+[icedos.ai-tools.agents.opencode.extensions.recursive-language-models]
 # Whether to enable opencode-rlm.
 enable = false
 # Launch opencode with default_agent = "rlm" (RLM mode).
@@ -131,12 +131,12 @@ retentionDays = 30
 
 # npm plugins: version "" installs the newest release once; options go to the plugin entry as is.
 # @log0u7/opencode-watt: electricity use and cost of local LLM inference.
-[icedos.ai-tools.opencode.extensions.power]
+[icedos.ai-tools.agents.opencode.extensions.power]
 enable = false
 version = ""
 options = {}
 
-[icedos.ai-tools.opencode.extensions.vpn-rotate]
+[icedos.ai-tools.agents.opencode.extensions.vpn-rotate]
 # Used when the vpn-rotate module is enabled: retries the opencode provider through its tunnel and shows a status row.
 # Rotations per failing request; 0 means no limit (OpenCode itself stops after 10 retries).
 maxRetries = 0

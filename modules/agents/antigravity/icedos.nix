@@ -1,7 +1,7 @@
 { icedosLib, lib, ... }:
 
 {
-  options.icedos.ai-tools.antigravity =
+  options.icedos.ai-tools.agents.antigravity =
     let
       inherit (lib) importTOML;
       inherit (icedosLib)
@@ -12,7 +12,7 @@
         mkStrOption
         ;
 
-      inherit ((importTOML ./config.toml).icedos.ai-tools.antigravity)
+      inherit ((importTOML ./config.toml).icedos.ai-tools.agents.antigravity)
         desktopEntry
         enableMcpIntegration
         excludeSkills
@@ -71,7 +71,7 @@
       extensions.recursive-language-models =
         let
           e = extensions.recursive-language-models;
-          path = "icedos.ai-tools.antigravity.extensions.recursive-language-models";
+          path = "icedos.ai-tools.agents.antigravity.extensions.recursive-language-models";
         in
         {
           # rlm plugin: ipython MCP tool whose rlm() runs child agy agents; adds /rlm and /refine.
@@ -120,7 +120,7 @@
             name = "ai-accounts";
           };
 
-          inherit (config.icedos.ai-tools.antigravity)
+          inherit (config.icedos.ai-tools.agents.antigravity)
             desktopEntry
             enableMcpIntegration
             extra-mcp-servers
@@ -132,11 +132,11 @@
             ;
 
           # Shared icedos.ai-tools entries first, so a same-named antigravity entry wins.
-          rules = config.icedos.ai-tools.rules // config.icedos.ai-tools.antigravity.rules;
+          rules = config.icedos.ai-tools.rules // config.icedos.ai-tools.agents.antigravity.rules;
 
-          antigravityViewSkills = config.icedos.ai-tools.agent-views.antigravity.skills;
-          antigravityGlobalPlugins = config.icedos.ai-tools.per-agent.antigravity.globalPlugins;
-          antigravityPerAgentPlugins = config.icedos.ai-tools.per-agent.antigravity.plugins;
+          antigravityViewSkills = config.icedos.ai-tools.agents.views.antigravity.skills;
+          antigravityGlobalPlugins = config.icedos.ai-tools.agents.pool.antigravity.globalPlugins;
+          antigravityPerAgentPlugins = config.icedos.ai-tools.agents.pool.antigravity.plugins;
 
           inherit (lib)
             filterAttrs
@@ -273,7 +273,7 @@
             else
               "${agyPkg}/bin/agy";
 
-          rlmCfg = config.icedos.ai-tools.antigravity.extensions.recursive-language-models;
+          rlmCfg = config.icedos.ai-tools.agents.antigravity.extensions.recursive-language-models;
           rlm = import ./plugins/rlm/package.nix {
             inherit pkgs lib;
             cfg = rlmCfg;
@@ -291,9 +291,9 @@
             ];
         in
         {
-          icedos.ai-tools.per-agent.antigravity = {
-            skills = config.icedos.ai-tools.antigravity.skills;
-            excludeSkills = config.icedos.ai-tools.antigravity.excludeSkills;
+          icedos.ai-tools.agents.pool.antigravity = {
+            skills = config.icedos.ai-tools.agents.antigravity.skills;
+            excludeSkills = config.icedos.ai-tools.agents.antigravity.excludeSkills;
             plugins =
               (lib.optionalAttrs rlmCfg.enable {
                 rlm = rlm.plugin;
@@ -303,7 +303,7 @@
               });
           };
 
-          icedos.ai-tools.agent-launch.agents.antigravity = {
+          icedos.ai-tools.integrations.agent-launch.agents.antigravity = {
             # agy is not on PATH; this module only wires its config.
             command = lib.mkDefault agyCommand;
             resumeArgs = lib.mkDefault [

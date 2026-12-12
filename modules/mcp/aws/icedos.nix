@@ -9,10 +9,10 @@ let
     mkStrListOption
     ;
 
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.aws-mcp;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.aws-mcp;
 in
 {
-  options.icedos.ai-tools.aws-mcp = {
+  options.icedos.ai-tools.mcp.aws-mcp = {
     # Managed AWS MCP endpoint the local proxy signs requests for.
     url = mkNonEmptyStrOption { default = defaults.url; };
 
@@ -35,7 +35,7 @@ in
     gatewayMode =
       mkEnumOption
         {
-          path = "icedos.ai-tools.aws-mcp.gatewayMode";
+          path = "icedos.ai-tools.mcp.aws-mcp.gatewayMode";
           source = ./config.toml;
           default = defaults.gatewayMode;
         }
@@ -58,17 +58,17 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.aws-mcp;
+          cfg = config.icedos.ai-tools.mcp.aws-mcp;
           package = import ./package.nix { inherit pkgs; };
         in
         {
           environment.systemPackages = [ package.proxy ];
 
-          icedos.ai-tools.mcp-servers.aws-mcp = {
+          icedos.ai-tools.mcp.servers.aws-mcp = {
             command = lib.getExe package.proxy;
             args = [ cfg.url ] ++ cfg.extraArgs;
           };
-          icedos.ai-tools.mcp-gateway-modes.aws-mcp = lib.mkDefault cfg.gatewayMode;
+          icedos.ai-tools.mcp.gateway.modes.aws-mcp = lib.mkDefault cfg.gatewayMode;
 
           icedos.ai-tools.skills.pool = lib.mapAttrs (_: lib.mkDefault) cfg.skills;
 

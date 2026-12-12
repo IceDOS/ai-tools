@@ -1,4 +1,4 @@
-[icedos.ai-tools.agent-relay]
+[icedos.ai-tools.integrations.agent-relay]
 # Agent-to-agent messages allowed in a row before a human message.
 hopLimit = 10
 
@@ -8,7 +8,7 @@ statusSegment = true
 # Days of chat history kept in the state dir (pruned hourly).
 historyDays = 30
 
-[icedos.ai-tools.agent-relay.web]
+[icedos.ai-tools.integrations.agent-relay.web]
 # Start the chat web UI when a group forms (core starts the user service).
 enable = true
 

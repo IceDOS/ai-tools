@@ -1,5 +1,5 @@
 # Whether `icedos gc` prunes stale claude session data (unshade-style).
-[icedos.ai-tools.claude-code]
+[icedos.ai-tools.agents.claude-code]
 includeInIcedosGc = false
 # Whether Claude Code loads MCP servers from the claude.ai account.
 claudeAiMcpServers = false
@@ -13,15 +13,15 @@ extraArgs = []
 excludeSkills = []
 
 # Custom skills specific to Claude Code (name = SKILL.md).
-[icedos.ai-tools.claude-code.skills]
+[icedos.ai-tools.agents.claude-code.skills]
 
 # Terminal title "<glyph> <title>" with a tool timer; glyphs must share one width in the title font.
-[icedos.ai-tools.claude-code.terminal-title]
+[icedos.ai-tools.agents.claude-code.terminal-title]
 enable = true
 idleGlyph = "✳"
 workingGlyphs = ["✶", "✷", "✸", "✹"]
 
-[[icedos.ai-tools.claude-code.users.username.marketplaces]]
+[[icedos.ai-tools.agents.claude-code.users.username.marketplaces]]
 name = ""
 source = ""
 owner = ""

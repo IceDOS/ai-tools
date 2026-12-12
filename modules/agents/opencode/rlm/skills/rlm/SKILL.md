@@ -9,4 +9,4 @@ Map the user's `/rlm` arguments to one rlm plugin tool call, then report its out
 - `depth <n>`: call `kernel_rlm_set_depth` with `depth` set to n.
 - `children`: call `kernel_rlm_children`.
 
-RLM mode cannot be toggled inside a session. To start in RLM mode, run `opencode --agent rlm`, or enable `icedos.ai-tools.opencode.extensions.recursive-language-models.autoload`.
+RLM mode cannot be toggled inside a session. To start in RLM mode, run `opencode --agent rlm`, or enable `icedos.ai-tools.agents.opencode.extensions.recursive-language-models.autoload`.

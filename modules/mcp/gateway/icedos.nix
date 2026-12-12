@@ -6,23 +6,23 @@ let
     mkNonEmptyStrOption
     ;
 
-  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp-gateway;
+  defaults = (lib.importTOML ./config.toml).icedos.ai-tools.mcp.gateway;
 in
 {
-  options.icedos.ai-tools.mcp-gateway = {
+  options.icedos.ai-tools.mcp.gateway = {
     # Hostname the gateway URLs use; networking.hosts points it at 127.0.0.1.
     host = mkNonEmptyStrOption { default = defaults.host; };
 
     # Port the gateway listens on.
     port = mkIntBetweenOption {
-      path = "icedos.ai-tools.mcp-gateway.port";
+      path = "icedos.ai-tools.mcp.gateway.port";
       source = ./config.toml;
       default = defaults.port;
     } 1 65535;
 
     # Seconds without requests before an idle server process is stopped.
     idleTimeoutSec = mkIntBetweenOption {
-      path = "icedos.ai-tools.mcp-gateway.idleTimeoutSec";
+      path = "icedos.ai-tools.mcp.gateway.idleTimeoutSec";
       source = ./config.toml;
       default = defaults.idleTimeoutSec;
     } 1 86400;
@@ -40,11 +40,11 @@ in
         }:
 
         let
-          cfg = config.icedos.ai-tools.mcp-gateway;
-          modes = config.icedos.ai-tools.mcp-gateway-modes;
+          cfg = config.icedos.ai-tools.mcp.gateway;
+          modes = config.icedos.ai-tools.mcp.gateway.modes;
           package = import ./package.nix { inherit pkgs; };
 
-          servers = config.icedos.ai-tools.mcp-servers;
+          servers = config.icedos.ai-tools.mcp.servers;
 
           # Remote url entries have no process to run, so they are never routed.
           # A server without a mode keeps the stdio default and stays unrouted.
@@ -89,16 +89,16 @@ in
             {
               assertion = unknownModeServers == [ ];
               message = ''
-                icedos.ai-tools.mcp-gateway-modes names unknown MCP servers: ${lib.concatStringsSep ", " unknownModeServers}.
+                icedos.ai-tools.mcp.gateway.modes names unknown MCP servers: ${lib.concatStringsSep ", " unknownModeServers}.
                 Known servers: ${lib.concatStringsSep ", " (lib.attrNames servers)}.
-                Only what icedos.ai-tools.mcp-servers registers is routed; use the
+                Only what icedos.ai-tools.mcp.servers registers is routed; use the
                 server name, not the module name.
               '';
             }
             {
               assertion = unroutableModes == [ ];
               message = ''
-                icedos.ai-tools.mcp-gateway-modes routes url servers, which have no
+                icedos.ai-tools.mcp.gateway.modes routes url servers, which have no
                 process to run: ${
                   lib.concatStringsSep ", " (map (name: "${name} = ${modes.${name}}") unroutableModes)
                 }.
@@ -113,7 +113,7 @@ in
           environment.systemPackages = [ package ];
 
           # default.nix swaps these URLs in for the server entries it publishes.
-          icedos.ai-tools.mcp-http-endpoints = lib.mapAttrs (
+          icedos.ai-tools.mcp.endpoints = lib.mapAttrs (
             name: _: "http://${cfg.host}:${toString cfg.port}/${name}"
           ) routed;
 
