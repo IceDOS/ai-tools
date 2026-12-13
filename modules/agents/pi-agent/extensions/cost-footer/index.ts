@@ -358,11 +358,6 @@ export default function (pi: ExtensionAPI) {
       costLine(cost, isFreeModel(ctx.model), metered),
     ];
 
-    if (speedOn && lastRate != null) {
-      const avg = speedMs ? speedTokens / (speedMs / 1000) : 0;
-      lines[0] += dim(`  ${lastRate.toFixed(1)} tok/s, avg ${avg.toFixed(1)}`);
-    }
-
     const m = ctx.model;
     const mode = modeOf(m);
     const newKey = mode ? keyOf(m.provider, m.id) : null;
@@ -389,7 +384,7 @@ export default function (pi: ExtensionAPI) {
             else if (localReset.resetAt > Date.now()) f.resetAt = localReset.resetAt;
             else localReset = null;
           }
-          lines.push(freeRow(f));
+          lines[0] += `  ${freeRow(f)}`;
         }
       } else if (!repainter) {
         // Just spawned: repaint quickly once the first state arrives.
@@ -398,6 +393,10 @@ export default function (pi: ExtensionAPI) {
           refresh(lastCtx);
         }, 3_000);
       }
+    }
+    if (speedOn && lastRate != null) {
+      const avg = speedMs ? speedTokens / (speedMs / 1000) : 0;
+      lines[0] += dim(`  ${lastRate.toFixed(1)} tok/s, avg ${avg.toFixed(1)}`);
     }
     // A metered local model has no collector mode; its rolling windows are
     // written by whichever window holds the sampling claim.
