@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Button, Card, EmptyState, Link, Text } from "@heroui/react";
 import type { Item } from "../api";
 import { clock, splitAttachments } from "../lib";
 import { Pin } from "./Pin";
@@ -8,10 +9,10 @@ function EventLine({ item }: { item: Extract<Item, { type: "event" }> }) {
   const who = item.name || item.id;
   const verb = item.event === "join" ? "joined" : item.event === "leave" ? "left" : item.event;
   return (
-    <div className="py-1 text-center text-xs text-muted">
-      <span className="font-medium">{who}</span> {verb}
+    <Text size="xs" variant="muted" className="block py-1 text-center">
+      <Text variant="default">{who}</Text> {verb}
       {item.reason ? ` (${item.reason})` : ""}
-    </div>
+    </Text>
   );
 }
 
@@ -21,40 +22,55 @@ function Bubble({
   name,
   humanId,
   nameOf,
+  onOpenImage,
 }: {
   item: Extract<Item, { type: "message" }>;
   mine: boolean;
   name?: string | null;
   humanId: string;
   nameOf: (id: string) => string | null;
+  onOpenImage: (url: string) => void;
 }) {
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-      <div className={`max-w-[75%] space-y-1 ${mine ? "items-end text-right" : ""}`}>
-        <div className={`flex items-center gap-2 text-[11px] text-muted ${mine ? "justify-end" : ""}`}>
+      <div className="max-w-[75%] space-y-1">
+        <div className={`flex items-center gap-2 ${mine ? "justify-end" : ""}`}>
           <Pin id={item.from.id} name={name || item.from.name} human={mine} />
-          <span>{clock(item.ts)}</span>
-          {item.short && <span className="font-mono opacity-60">{item.short}</span>}
+          <Text size="xs" variant="muted">
+            {clock(item.ts)}
+          </Text>
+          {item.short && (
+            <Text size="xs" variant="muted" className="font-mono">
+              {item.short}
+            </Text>
+          )}
         </div>
-        <div
-          className={`whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-left text-sm leading-relaxed ${
-            mine ? "bg-accent text-accent-foreground" : "bg-surface text-surface-foreground"
-          }`}
+        <Card
+          variant={mine ? "transparent" : "secondary"}
+          className={mine ? "bg-accent text-accent-foreground" : ""}
         >
           {splitAttachments(item.text).map((part, i) =>
             "text" in part ? (
-              <div key={i}>{part.text}</div>
+              <div key={i} className="whitespace-pre-wrap break-words">
+                {part.text}
+              </div>
             ) : part.image ? (
-              <a key={i} href={part.url} target="_blank" rel="noreferrer" className="my-1 block">
-                <img src={part.url} alt={part.name} loading="lazy" className="max-h-64 max-w-full rounded-lg" />
-              </a>
+              <Button
+                key={i}
+                variant="ghost"
+                aria-label={`Open ${part.name}`}
+                className="h-auto w-auto min-h-0 overflow-hidden rounded-2xl p-0"
+                onPress={() => onOpenImage(part.url)}
+              >
+                <img src={part.url} alt={part.name} loading="lazy" className="max-h-64 max-w-full" />
+              </Button>
             ) : (
-              <a key={i} href={part.url} download={part.name} className="my-1 block underline">
+              <Link key={i} href={part.url} download={part.name} className="block">
                 📎 {part.name}
-              </a>
+              </Link>
             ),
           )}
-        </div>
+        </Card>
         {item.receipts && <Receipts receipts={item.receipts.filter((r) => r.id !== humanId)} nameOf={nameOf} mine={mine} />}
       </div>
     </div>
@@ -71,6 +87,7 @@ export default function MessagePane({
   follow,
   unread,
   onBottom,
+  onOpenImage,
   emptyHint,
   footer,
 }: {
@@ -82,6 +99,8 @@ export default function MessagePane({
   follow: boolean;
   unread: number;
   onBottom: (atBottom: boolean) => void;
+  // Images open in the thread-wide viewer.
+  onOpenImage: (url: string) => void;
   emptyHint: string;
   footer: React.ReactNode;
 }) {
@@ -116,23 +135,32 @@ export default function MessagePane({
     <>
       <div className="relative min-h-0 flex-1">
         <div ref={box} onScroll={measure} className="h-full space-y-3 overflow-y-auto px-4 py-4">
-          {items.length === 0 && <p className="pt-10 text-center text-sm text-muted">{emptyHint}</p>}
+          {items.length === 0 && <EmptyState className="pt-10 text-center">{emptyHint}</EmptyState>}
           {items.map((item) =>
             item.type === "event" ? (
               <EventLine key={`${item.event}-${item.id}-${item.ts ?? ""}`} item={item} />
             ) : (
-              <Bubble key={item.id} item={item} mine={item.from.id === humanId} name={nameOf(item.from.id)} humanId={humanId} nameOf={nameOf} />
+              <Bubble
+                key={item.id}
+                item={item}
+                mine={item.from.id === humanId}
+                name={nameOf(item.from.id)}
+                humanId={humanId}
+                nameOf={nameOf}
+                onOpenImage={onOpenImage}
+              />
             ),
           )}
         </div>
         {unread > 0 && (!atBottom || !follow) && (
-          <button
-            type="button"
-            onClick={() => toEnd(true)}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground shadow-lg"
+          <Button
+            size="sm"
+            variant="primary"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2"
+            onPress={() => toEnd(true)}
           >
             {unread} new message{unread === 1 ? "" : "s"} ↓
-          </button>
+          </Button>
         )}
       </div>
       {footer}

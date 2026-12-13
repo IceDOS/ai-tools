@@ -3,7 +3,8 @@
  Separator, Modal, AlertDialog, Tooltip, Kbd, Spinner, Skeleton, EmptyState. Tailwind utilities are kept
  for layout only (flex, grid, gap, padding, size, overflow, position, truncate) plus a handful of things
  HeroUI v3 has no component for: the status Dot (Pin.tsx), the accent fill on your own message bubble,
- image thumbnails and the two initials inside an Avatar.Fallback.
+ image thumbnails, the two initials inside an Avatar.Fallback, and the lightbox arrows, which carry their
+ own shadow and hairline ring so they stay legible over whatever picture the viewer is showing.
 */
 @import "@heroui/styles";
 

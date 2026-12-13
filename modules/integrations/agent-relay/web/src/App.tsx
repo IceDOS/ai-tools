@@ -19,6 +19,7 @@ import MessagePane from "./components/MessagePane";
 import MemberList from "./components/MemberList";
 import Composer from "./components/Composer";
 import { Dot, Pin } from "./components/Pin";
+import Gallery, { imagesOf } from "./components/Gallery";
 import { AddMemberDialog, ConfirmDialog, NewChannelDialog, NewGroupDialog, RenameGroupDialog, SpawnDialog } from "./components/dialogs";
 import { channelKey, dmQuery, threadKey } from "./lib";
 import { useTheme } from "./theme";
@@ -154,6 +155,7 @@ export default function App() {
   const [attaches, setAttaches] = useState<Record<string, string>>(readAttach);
   const [seen, setSeen] = useState<Record<string, number> | null>(readSeen);
   const [atBottom, setAtBottom] = useState(true);
+  const [galleryAt, setGalleryAt] = useState<number | null>(null);
   const active = useActive();
 
   useEffect(() => {
@@ -214,6 +216,10 @@ export default function App() {
 
   const all = useMemo(() => (data ? counts(data) : {}), [data]);
   const viewKey = !view ? null : view.kind === "channel" ? channelKey(view.gid, view.name) : threadKey(view.gid, view.ids);
+
+  // The viewer is tied to what the open view shows; switching views closes it.
+  useEffect(() => setGalleryAt(null), [viewKey]);
+
 
   // First run baselines everything; after that a missing key is a new thread, unread from its first message.
   useEffect(() => {
@@ -277,6 +283,15 @@ export default function App() {
     const merged = [...history, ...sent.filter((s) => !history.some((h) => h.id === s.id))];
     return merged.sort((a, b) => (a.ts ?? "").localeCompare(b.ts ?? ""));
   }, [history, sent]);
+
+  const images = useMemo(() => imagesOf(items), [items]);
+  const openImage = useCallback(
+    (url: string) => {
+      const i = images.findIndex((im) => im.url === url);
+      if (i >= 0) setGalleryAt(i);
+    },
+    [images],
+  );
 
   const send = useCallback(
     async (text: string) => {
@@ -569,6 +584,7 @@ export default function App() {
               follow={active}
               unread={viewKey ? (unread.get(viewKey) ?? 0) : 0}
               onBottom={setAtBottom}
+              onOpenImage={openImage}
               humanId={data.server.humanId}
               nameOf={nameOf}
               emptyHint="No messages yet. Say hello."
@@ -599,6 +615,13 @@ export default function App() {
           />
         )}
       </div>
+      <Gallery
+        images={images}
+        index={galleryAt}
+        labelOf={(id) => (id === data?.server.humanId ? "you" : name(id))}
+        onIndex={setGalleryAt}
+        onClose={() => setGalleryAt(null)}
+      />
       <NewChannelDialog
         open={!!newChannelFor}
         group={newChannelFor ?? ""}
