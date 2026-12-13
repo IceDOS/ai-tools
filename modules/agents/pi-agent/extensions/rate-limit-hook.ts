@@ -301,6 +301,9 @@ function createHandlers(hooks: Entry[], run: Run = runHook, maxRetries = MAX_RET
   return {
     async messageEnd(event: { message: Message }, ctx: Ctx): Promise<{ message: Message } | undefined> {
       const message = event.message;
+      // The attempt the notice announced has landed, so drop it here rather than at settle: a
+      // retry that worked must not leave "retrying" up for the rest of the turn. A failure re-sets it.
+      if (statusCtx) status(ctx, undefined);
       const kind = classify(message, state);
       if (!kind || (maxRetries > 0 && state.retries >= maxRetries)) return undefined;
       const provider = message.provider ?? "";

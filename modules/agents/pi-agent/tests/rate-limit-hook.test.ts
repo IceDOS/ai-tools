@@ -555,3 +555,18 @@ test("each retry rewrites one status line instead of adding chat notices, cleare
   handlers.settled(false);
   assert.equal(statuses.at(-1), undefined);
 });
+
+test("the retry notice clears when the retried attempt lands, not only at settle", async () => {
+  const statuses: Array<string | undefined> = [];
+  const uiCtx = {
+    ...ctx,
+    hasUI: true,
+    ui: { notify() {}, setStatus: (key: string, text: string | undefined) => { assert.equal(key, "rate-limit"); statuses.push(text); } },
+  };
+  const handlers = lib.createHandlers([entry()], async () => true, 0);
+  await handlers.messageEnd({ message: failed("429") }, uiCtx);
+  assert.equal(statuses.at(-1), "rate-limit hook ran for opencode (rate_limit), retrying");
+  // pi emits message_end for the retried attempt; the notice must not outlive it.
+  await handlers.messageEnd({ message: { role: "assistant", stopReason: "stop", provider: "opencode", model: "m" } }, uiCtx);
+  assert.equal(statuses.at(-1), undefined);
+});
