@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { rowText } from "../extensions/vpn-row.ts";
+import { pinnedStatuses, rowText } from "../extensions/vpn-row.ts";
 
 function withState(state: unknown, run: () => void) {
   const dir = fs.mkdtempSync(path.join("/tmp", "vpn-row-test-"));
@@ -93,12 +93,22 @@ function testFlaggedHostIp() {
   });
 }
 
+function testPinnedStatus() {
+  // The footer patcher reads this list on every render; without "vpn" the row stays inline.
+  assert.strictEqual(pinnedStatuses(undefined), "vpn");
+  assert.strictEqual(pinnedStatuses(""), "vpn");
+  assert.strictEqual(pinnedStatuses("rate-limit"), "rate-limit,vpn");
+  assert.strictEqual(pinnedStatuses("rate-limit, vpn"), "rate-limit,vpn", "a repeated key is not duplicated");
+  assert.strictEqual(pinnedStatuses("rate-limit,vpn"), "rate-limit,vpn");
+}
+
 function runAll() {
   testNoState();
   testDirect();
   testTunnel();
   testTransientStates();
   testFlaggedHostIp();
+  testPinnedStatus();
   console.log("All vpn-row tests passed successfully.");
 }
 

@@ -7,6 +7,11 @@ const CLIENT_RAW = "@vpnRotate@";
 const CLIENT = CLIENT_RAW.startsWith("@") ? "vpn-rotate" : CLIENT_RAW;
 const ACTIONS = ["status", "cancel", "clear"];
 
+// The footer patcher (patches/pi-footer-right-status.mjs) pins these keys to the right edge,
+// so the row lines up under the model name instead of trailing the last left-hand status.
+export const pinnedStatuses = (current: string | undefined): string =>
+  [...new Set([...(current ?? "").split(","), "vpn"].map((key) => key.trim()).filter(Boolean))].join(",");
+
 const statePath = (): string => `${process.env.XDG_RUNTIME_DIR || "/tmp"}/vpn-rotate.json`;
 
 // A flagged host IP while direct means the next call will likely be rate-limited.
@@ -52,6 +57,8 @@ function refresh(ctx: any) {
 }
 
 export default function vpnRow(pi: ExtensionAPI) {
+  // The patched footer reads this on every render.
+  process.env.PI_STATUS_RIGHT = pinnedStatuses(process.env.PI_STATUS_RIGHT);
   pi.registerCommand("vpn-rotate", {
     description: "VPN rotation service: /vpn-rotate [status|cancel|clear]",
     handler: async (args: any, ctx: any) => {

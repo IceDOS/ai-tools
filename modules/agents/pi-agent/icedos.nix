@@ -270,9 +270,11 @@
           extLib = import ./lib/extensions.nix { inherit lib; };
 
           # A hook-driven retry is spent from pi's own 3-retry budget, so a patcher restarts it after an
-          # extension rewrote the message; the title writer has no setting and is blanked instead.
+          # extension rewrote the message; the title writer has no setting and is blanked instead; the
+          # footer patchers pin the statuses named in PI_STATUS_RIGHT to the right edge, and move the cwd
+          # and token rows out of pi's footer because the cost footer prints them on its own line.
           piUnwrapped =
-            if rateLimitHooks == [ ] && !title.enable then
+            if rateLimitHooks == [ ] && !title.enable && !vpnOn && !ext.meters.cost then
               pkgs.pi-coding-agent
             else
               pkgs.pi-coding-agent.overrideAttrs (old: {
@@ -284,6 +286,14 @@
                   ''
                   + lib.optionalString title.enable ''
                     ${pkgs.nodejs}/bin/node ${./patches/pi-terminal-title-noop.mjs} \
+                      $out/lib/node_modules/pi-monorepo/dist
+                  ''
+                  + lib.optionalString vpnOn ''
+                    ${pkgs.nodejs}/bin/node ${./patches/pi-footer-right-status.mjs} \
+                      $out/lib/node_modules/pi-monorepo/dist
+                  ''
+                  + lib.optionalString ext.meters.cost ''
+                    ${pkgs.nodejs}/bin/node ${./patches/pi-footer-stats.mjs} \
                       $out/lib/node_modules/pi-monorepo/dist
                   '';
               });

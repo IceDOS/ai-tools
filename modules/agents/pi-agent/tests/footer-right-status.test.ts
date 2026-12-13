@@ -1,0 +1,178 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+const patcher = new URL("../patches/pi-footer-right-status.mjs", import.meta.url).pathname;
+
+// The two shapes the patch rewrites, each wrapped in a function the tests can call. The ESM
+// core builds the array in its own statement; the bundle keeps it in one minified chain.
+const ESM = `export function statusLine(extensionStatuses, width, { sanitizeStatusText, visibleWidth, truncateToWidth }, rightSide) {
+    const theme = { fg: (_colour, text) => text };
+    const sortedStatuses = Array.from(extensionStatuses.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([, text]) => sanitizeStatusText(text));
+    const statusLine = sortedStatuses.join(" ");
+    return truncateToWidth(statusLine, width, "...");
+}
+`;
+const BUNDLE = `export function statusLine(extensionStatuses,width,{sanitizeStatusText,visibleWidth,truncateToWidth},rightSide){const theme={fg:(_c,t)=>t};if(extensionStatuses.size>0){let statusLine=Array.from(extensionStatuses.entries()).sort(([a],[b])=>a.localeCompare(b)).map(([,text])=>sanitizeStatusText(text)).join(" ");return truncateToWidth(statusLine,width,"...")}}
+`;
+
+// ANSI-free fixtures, so their width is their length.
+const helpers = {
+  sanitizeStatusText: (text: string) => text.replace(/[\r\n\t]/g, " ").replace(/ +/g, " ").trim(),
+  visibleWidth: (text: string) => text.length,
+  truncateToWidth: (text: string, width: number, ellipsis: string) =>
+    text.length <= width ? text : text.slice(0, Math.max(0, width - ellipsis.length)) + ellipsis,
+};
+
+const STATUSES = new Map([
+  ["clm", "clm 238k"],
+  ["ponytail", "ponytail: FULL"],
+  ["vpn", "vpn tunnel AD#35 AD 134.82.75.167"],
+]);
+
+function dist(files: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), "pi-footer-patch-"));
+  writeFileSync(join(dir, "package.json"), '{"type": "module"}');
+  for (const [name, body] of Object.entries(files)) {
+    const path = join(dir, name);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, body);
+  }
+  return dir;
+}
+
+const run = (dir: string) => spawnSync("node", [patcher, dir], { encoding: "utf8" });
+
+// Renders the patched fixture, restoring PI_STATUS_RIGHT afterwards.
+async function render(
+  dir: string,
+  file: string,
+  pinned: string | undefined,
+  width: number,
+  model?: string,
+) {
+  const previous = process.env.PI_STATUS_RIGHT;
+  try {
+    if (pinned === undefined) delete process.env.PI_STATUS_RIGHT;
+    else process.env.PI_STATUS_RIGHT = pinned;
+    const url = `${pathToFileURL(join(dir, file)).href}?v=${Math.random()}`;
+    const { statusLine } = await import(url);
+    return statusLine(STATUSES, width, helpers, model) as string;
+  } finally {
+    if (previous === undefined) delete process.env.PI_STATUS_RIGHT;
+    else process.env.PI_STATUS_RIGHT = previous;
+  }
+}
+
+test("pins the named status to the right edge in the ESM core and the bundle", async () => {
+  const dir = dist({ "modes/interactive/components/footer.js": ESM, "bundle/chunks/c.js": BUNDLE });
+  try {
+    assert.equal(run(dir).status, 0);
+    for (const file of ["modes/interactive/components/footer.js", "bundle/chunks/c.js"]) {
+      assert.ok(readFileSync(join(dir, file), "utf8").includes("PI_STATUS_RIGHT"), file);
+      const line = await render(dir, file, "vpn", 60);
+      assert.equal(line.length, 60, file);
+      assert.ok(line.startsWith("clm 238k ponytail: FULL"), `${file}: ${line}`);
+      assert.ok(line.endsWith("vpn tunnel AD#35 AD 134.82.75.167"), `${file}: ${line}`);
+      assert.ok(line.includes("    "), `${file}: the gap grows to push the row right`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("leaves the model to the cost row instead of trailing the tunnel", async () => {
+  const dir = dist({ "modes/interactive/components/footer.js": ESM, "bundle/chunks/c.js": BUNDLE });
+  const MODEL = "(opencode-free) deepseek-v4.1-flash-free • max";
+  try {
+    assert.equal(run(dir).status, 0);
+    for (const file of ["modes/interactive/components/footer.js", "bundle/chunks/c.js"]) {
+      // The patched status line is handed the model cell and must ignore it: the model is pinned
+      // on the cost footer's first row, so this row ends at the tunnel.
+      const line = await render(dir, file, "vpn", 110, MODEL);
+      assert.equal(line.length, 110, file);
+      assert.ok(line.startsWith("clm 238k ponytail: FULL"), `${file}: ${line}`);
+      assert.ok(line.endsWith("vpn tunnel AD#35 AD 134.82.75.167"), `${file}: ${line}`);
+      assert.ok(!line.includes("deepseek"), `${file}: ${line}`);
+      const unpinned = await render(dir, file, undefined, 110, MODEL);
+      assert.equal(unpinned, "clm 238k ponytail: FULL vpn tunnel AD#35 AD 134.82.75.167", file);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unnamed status keeps the old single-space join", async () => {
+  const dir = dist({ "bundle/chunks/c.js": BUNDLE });
+  try {
+    assert.equal(run(dir).status, 0);
+    const line = await render(dir, "bundle/chunks/c.js", undefined, 60);
+    assert.equal(line, "clm 238k ponytail: FULL vpn tunnel AD#35 AD 134.82.75.167");
+    assert.equal(await render(dir, "bundle/chunks/c.js", "other", 60), line);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a line with no room falls back to the truncated join", async () => {
+  const dir = dist({ "bundle/chunks/c.js": BUNDLE });
+  try {
+    assert.equal(run(dir).status, 0);
+    const line = await render(dir, "bundle/chunks/c.js", "vpn", 30);
+    assert.equal(line.length, 30);
+    assert.ok(line.endsWith("..."), line);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("is idempotent", () => {
+  const dir = dist({ "bundle/chunks/c.js": BUNDLE });
+  try {
+    assert.equal(run(dir).status, 0);
+    const before = readFileSync(join(dir, "bundle/chunks/c.js"), "utf8");
+    assert.equal(run(dir).status, 0);
+    assert.equal(readFileSync(join(dir, "bundle/chunks/c.js"), "utf8"), before);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fails when nothing matches", () => {
+  const dir = dist({ "bundle/chunks/c.js": "nothing here" });
+  try {
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /no bundle status line patched/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fails when only the ESM core matches, since the CLI runs the bundle", () => {
+  const dir = dist({ "modes/interactive/components/footer.js": ESM });
+  try {
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /no bundle status line patched/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fails when one file holds two bundled status lines", () => {
+  const dir = dist({ "bundle/chunks/c.js": `${BUNDLE}${BUNDLE}` });
+  try {
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /2 bundled footer status lines/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
