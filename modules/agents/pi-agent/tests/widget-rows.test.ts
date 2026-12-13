@@ -27,3 +27,31 @@ test("no rows renders nothing and a zero width still yields one line", () => {
   assert.deepEqual(new WidgetRows([]).render(40), []);
   assert.equal(new WidgetRows(["abc"]).render(0).length, 1);
 });
+
+const MODEL = "\x1b[2m(opencode-free) deepseek-v4.1-flash-free • max\x1b[0m";
+
+test("the model cell is pinned to the last column of the first row", () => {
+  const lines = new WidgetRows([costRow, "rlm 3 running"], MODEL).render(120);
+  assert.equal(lines.length, 2);
+  assert.equal(visibleWidth(lines[0]), 120);
+  assert.ok(lines[0].endsWith(MODEL), JSON.stringify(lines[0]));
+  // The row keeps its cells: the pin only fills the space the row leaves empty.
+  assert.ok(stripTerminalSequences(lines[0]).startsWith(costRow), JSON.stringify(lines[0]));
+  // The pin is a first-row cell, not a prefix for every row.
+  assert.equal(stripTerminalSequences(lines[1]).trimEnd(), "rlm 3 running");
+});
+
+test("a row with no room for the right cell keeps its own text", () => {
+  const lines = new WidgetRows(["x".repeat(90)], MODEL).render(40);
+  assert.equal(lines.length, 1);
+  assert.equal(visibleWidth(lines[0]), 40);
+  assert.ok(stripTerminalSequences(lines[0]).endsWith("…"), JSON.stringify(lines[0]));
+  assert.ok(!lines[0].includes("deepseek"));
+});
+
+test("an empty first row still pins the right cell", () => {
+  const lines = new WidgetRows([""], MODEL).render(60);
+  assert.equal(lines.length, 1);
+  assert.equal(visibleWidth(lines[0]), 60);
+  assert.ok(lines[0].endsWith(MODEL), JSON.stringify(lines[0]));
+});
