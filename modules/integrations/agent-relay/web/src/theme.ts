@@ -36,8 +36,6 @@ const TOKENS: Record<string, string> = {
 // Text on a colored fill: whichever of the scheme's darkest and lightest shade reads better on it.
 const ON_FILL = ["accent", "success", "warning", "danger"];
 
-const PINS = ["base08", "base09", "base0A", "base0B", "base0C", "base0D", "base0E", "base0F"];
-
 function luminance(hex: string): number {
   const n = parseInt(hex.replace("#", ""), 16);
   return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
@@ -48,7 +46,6 @@ function apply(t: SystemTheme): Theme {
   const style = document.documentElement.style;
   const c = t.colors;
   for (const [token, slot] of Object.entries(TOKENS)) if (c[slot]) style.setProperty(`--${token}`, c[slot]);
-  PINS.forEach((slot, i) => c[slot] && style.setProperty(`--pin-${i}`, c[slot]));
   const [dark, light] = [c.base00 ?? "#000000", c.base07 ?? "#ffffff"].sort((a, b) => luminance(a) - luminance(b));
   for (const token of ON_FILL) {
     const fill = c[TOKENS[token]];

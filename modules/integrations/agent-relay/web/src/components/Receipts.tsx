@@ -1,25 +1,24 @@
-import { Tooltip } from "@heroui/react";
+import { Avatar, Separator, Text, Tooltip } from "@heroui/react";
 import type { MessageItem } from "../api";
 import { clock } from "../lib";
-import { tint } from "./Pin";
+import { colorOf } from "./Pin";
 
 type Receipt = NonNullable<MessageItem["receipts"]>[number];
 
 const MAX_FACES = 5;
 
+// Read faces are solid, one that has not read yet is the same face on a soft fill.
 function Face({ id, name, read }: { id: string; name: string | null; read: boolean }) {
   return (
-    // The opaque backing keeps the translucent tint from showing the face underneath.
-    <span className="-ml-0.5 rounded-full bg-background ring-2 ring-background first:ml-0">
-      <span
-        style={read ? tint(id) : undefined}
-        className={`flex size-5 items-center justify-center rounded-full text-[9px] font-semibold uppercase ${
-          read ? "" : "border border-dashed border-muted text-muted"
-        }`}
-      >
-        {(name || id).slice(0, 2)}
-      </span>
-    </span>
+    <Avatar
+      size="sm"
+      color={colorOf(id)}
+      variant={read ? "default" : "soft"}
+      className="-ml-1 first:ml-0"
+      aria-label={name || id}
+    >
+      <Avatar.Fallback className="uppercase">{(name || id).slice(0, 2)}</Avatar.Fallback>
+    </Avatar>
   );
 }
 
@@ -27,11 +26,19 @@ function List({ title, rows, nameOf, time }: { title: string; rows: Receipt[]; n
   if (!rows.length) return null;
   return (
     <div>
-      <div className="text-[10px] font-semibold uppercase tracking-wider opacity-60">{title}</div>
+      <Text size="xs" variant="muted" className="block">
+        {title}
+      </Text>
       {rows.map((r) => (
-        <div key={r.id} className="flex gap-3 text-xs">
-          <span className="flex-1">{nameOf(r.id) || r.id}</span>
-          {time && r.at && <span className="opacity-60">{clock(r.at)}</span>}
+        <div key={r.id} className="flex gap-3">
+          <Text size="xs" className="flex-1">
+            {nameOf(r.id) || r.id}
+          </Text>
+          {time && r.at && (
+            <Text size="xs" variant="muted">
+              {clock(r.at)}
+            </Text>
+          )}
         </div>
       ))}
     </div>
@@ -48,22 +55,25 @@ export default function Receipts({ receipts, nameOf, mine }: { receipts: Receipt
   const more = read.length + waiting.length - faces.length;
   return (
     <div className={`flex pt-0.5 ${mine ? "justify-end" : ""}`}>
-    <Tooltip delay={200}>
-      <Tooltip.Trigger
-        aria-label={`Read by ${read.length} of ${receipts.length}`}
-        className="inline-flex w-fit cursor-default items-center"
-      >
-        {faces.map((r) => (
-          <Face key={r.id} id={r.id} name={nameOf(r.id)} read={read.includes(r)} />
-        ))}
-        {more > 0 && <span className="ml-1 text-[10px] text-muted">+{more}</span>}
-      </Tooltip.Trigger>
-      <Tooltip.Content className="space-y-2 px-3 py-2">
-        <List title={`Read · ${read.length}`} rows={read} nameOf={nameOf} time />
-        <List title={`Not read · ${waiting.length}`} rows={waiting} nameOf={nameOf} />
-        <List title={`Not delivered · ${dropped.length}`} rows={dropped} nameOf={nameOf} />
-      </Tooltip.Content>
-    </Tooltip>
+      <Tooltip delay={200}>
+        <Tooltip.Trigger aria-label={`Read by ${read.length} of ${receipts.length}`} className="inline-flex w-fit items-center">
+          {faces.map((r) => (
+            <Face key={r.id} id={r.id} name={nameOf(r.id)} read={read.includes(r)} />
+          ))}
+          {more > 0 && (
+            <Text size="xs" variant="muted" className="ml-1">
+              +{more}
+            </Text>
+          )}
+        </Tooltip.Trigger>
+        <Tooltip.Content className="space-y-2 py-2">
+          <List title={`Read · ${read.length}`} rows={read} nameOf={nameOf} time />
+          {waiting.length > 0 && read.length > 0 && <Separator />}
+          <List title={`Not read · ${waiting.length}`} rows={waiting} nameOf={nameOf} />
+          {dropped.length > 0 && (read.length > 0 || waiting.length > 0) && <Separator />}
+          <List title={`Not delivered · ${dropped.length}`} rows={dropped} nameOf={nameOf} />
+        </Tooltip.Content>
+      </Tooltip>
     </div>
   );
 }

@@ -1,52 +1,23 @@
-import { Button } from "@heroui/react";
+import { Button, Card, Chip, EmptyState, Header, ListBox, ListBoxItem, ListBoxSection, Separator, Surface, Text } from "@heroui/react";
 import type { GroupInfo, GroupsResponse, Member, ThreadInfo } from "../api";
 import { channelKey, threadKey } from "../lib";
 import type { View } from "../App";
-import { Menu, Pin } from "./Pin";
+import { Dot, Menu, Pin } from "./Pin";
 
-function Row({
-  active,
-  onClick,
-  dim,
-  children,
-  title,
-}: {
-  active: boolean;
-  onClick: () => void;
-  dim?: boolean;
-  children: React.ReactNode;
-  title?: string;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      onClick={onClick}
-      className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm transition-colors ${
-        active ? "bg-default font-medium" : "hover:bg-default-hover"
-      } ${dim && !active ? "opacity-45" : ""}`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function Dot({ alive, paused }: { alive: boolean; paused: boolean }) {
-  const color = !alive ? "bg-muted" : paused ? "bg-warning" : "bg-success";
-  return <span className={`size-1.5 shrink-0 rounded-full ${color}`} aria-hidden />;
-}
-
+// Unread is a count chip; nothing shows at zero.
 function Unread({ n }: { n: number }) {
   if (n <= 0) return null;
   return (
-    <span className="min-w-4 rounded-full bg-accent px-1.5 text-center text-[10px] font-semibold leading-4 text-accent-foreground" aria-label={`${n} unread`}>
+    <Chip
+      size="sm"
+      variant="primary"
+      color="accent"
+      aria-label={`${n} unread`}
+      className="h-5 min-w-5 shrink-0 justify-center rounded-full p-0"
+    >
       {n}
-    </span>
+    </Chip>
   );
-}
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return <div className="px-2 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">{children}</div>;
 }
 
 // Names come from the live sessions first, then the gone log; an unknown id stands for itself.
@@ -61,40 +32,32 @@ function state(group: GroupInfo, ids: string[]): { alive: boolean; paused: boole
 
 function Pins({ group, ids }: { group: GroupInfo; ids: string[] }) {
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" title={ids.map((id) => label(group, id) || id).join(" ↔ ")}>
+    <span
+      className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
+      title={ids.map((id) => label(group, id) || id).join(" ↔ ")}
+    >
       {ids.slice(0, ids.length > 3 ? 2 : 3).map((id, i) => (
-        <span key={id} className="flex shrink-0 items-center gap-1">
-          {i > 0 && <span className="text-[10px] text-muted">↔</span>}
+        <span key={id} className="flex min-w-0 shrink items-center gap-1">
+          {i > 0 && (
+            <Text size="xs" variant="muted" aria-hidden>
+              ↔
+            </Text>
+          )}
           <Pin id={id} name={label(group, id)} />
         </span>
       ))}
-      {ids.length > 3 && <span className="text-[11px] text-muted">+{ids.length - 2}</span>}
+      {ids.length > 3 && (
+        <Text size="xs" variant="muted">
+          +{ids.length - 2}
+        </Text>
+      )}
     </span>
   );
 }
 
-function ThreadRow({
-  group,
-  ids,
-  active,
-  unread,
-  onClick,
-}: {
-  group: GroupInfo;
-  ids: string[];
-  active: boolean;
-  unread: number;
-  onClick: () => void;
-}) {
-  const { alive, paused } = state(group, ids);
-  return (
-    <Row active={active} onClick={onClick} dim={!alive} >
-      <Pins group={group} ids={ids} />
-      <Unread n={unread} />
-      <Dot alive={alive} paused={paused} />
-    </Row>
-  );
-}
+// One navigable row: the list box owns selection, so the only per-row state is the selected tint.
+const row = (active: boolean, dim = false) =>
+  `min-h-0 gap-1.5 ${active ? "bg-default" : ""} ${dim && !active ? "opacity-45" : ""}`;
 
 export default function Sidebar({
   data,
@@ -127,28 +90,19 @@ export default function Sidebar({
     .sort((a, b) => liveCount(b) - liveCount(a) || (a.name ?? a.id).localeCompare(b.name ?? b.id));
   const dmActive = (gid: string, ids: string[]) =>
     view?.gid === gid && view.kind === "dm" && view.ids.join("-") === [...ids].sort().join("-");
-  const thread = (group: GroupInfo, t: ThreadInfo) => (
-    <ThreadRow
-      key={threadKey(group.id, t.participants)}
-      group={group}
-      ids={t.participants}
-      active={dmActive(group.id, t.participants)}
-      unread={unread.get(threadKey(group.id, t.participants)) ?? 0}
-      onClick={() => onSelect({ gid: group.id, kind: "dm", ids: t.participants })}
-    />
-  );
+
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-separator bg-surface">
+    <Surface className="flex h-full w-64 shrink-0 flex-col">
       <div className="flex items-center gap-2 px-4 py-3">
-        <span className="size-2.5 rounded-full bg-accent" aria-hidden />
-        <span className="font-semibold tracking-tight">agent-relay</span>
-        <Button size="sm" variant="ghost" className="ml-auto h-6 min-w-0 px-2 text-xs" onPress={onNewGroup}>
+        <Dot tone="accent" size="md" />
+        <Text size="lg">agent-relay</Text>
+        <Button size="sm" variant="ghost" className="ml-auto" onPress={onNewGroup}>
           + Group
         </Button>
       </div>
       <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-3">
         {data.groups.length === 0 && (
-          <p className="px-2 text-xs text-muted">No groups yet. Create one with + Group, or link two agents to start one.</p>
+          <EmptyState className="px-2">No groups yet. Create one with + Group, or link two agents to start one.</EmptyState>
         )}
         {groups.map((group: GroupInfo) => {
           const live = group.members.filter((m) => m.kind !== "human" && m.alive);
@@ -160,13 +114,55 @@ export default function Sidebar({
             ? group.channels
             : // An explicit group can be empty, and core then has no #all yet: still show one.
               [{ name: "all", group: group.id, members: group.members.map((m) => m.id), banned: [] }, ...group.channels];
+
+          // What a selected key means, filled while rendering and read by the selection handler.
+          const views = new Map<string, View>();
+          const select = (keys: "all" | Set<React.Key>) => {
+            if (keys === "all") return;
+            const key = [...keys][0];
+            const next = key === undefined ? undefined : views.get(String(key));
+            if (next) onSelect(next);
+          };
+          const current = (v: View) =>
+            v.kind === "channel"
+              ? view?.gid === group.id && view.kind === "channel" && view.name === v.name
+              : dmActive(group.id, v.ids);
+          const selected = [
+            ...channels.map((c) => ({ gid: group.id, kind: "channel", name: c.name }) as View),
+            ...mine.map((t) => ({ gid: group.id, kind: "dm", ids: t.participants }) as View),
+            ...fresh.map((m) => ({ gid: group.id, kind: "dm", ids: [m.id] }) as View),
+            ...theirs.map((t) => ({ gid: group.id, kind: "dm", ids: t.participants }) as View),
+          ]
+            .filter(current)
+            .map((v) => (v.kind === "channel" ? channelKey(group.id, v.name) : threadKey(group.id, v.ids)));
+          const thread = (t: ThreadInfo) => {
+            const key = threadKey(group.id, t.participants);
+            const entry: View = { gid: group.id, kind: "dm", ids: t.participants };
+            views.set(key, entry);
+            const s = state(group, t.participants);
+            return (
+              <ListBoxItem
+                key={key}
+                id={key}
+                textValue={t.participants.map((id) => label(group, id) || id).join(" ↔ ")}
+                className={row(current(entry), !s.alive)}
+              >
+                <Pins group={group} ids={t.participants} />
+                <Unread n={unread.get(key) ?? 0} />
+                <Dot tone={!s.alive ? "gone" : s.paused ? "paused" : "live"} />
+              </ListBoxItem>
+            );
+          };
+
           return (
-            <section key={group.id} className="rounded-lg border border-separator/60 p-1">
-              <header className="flex items-center gap-1 px-2 py-1">
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={group.id}>
+            <Card key={group.id} variant="secondary" className="gap-0 p-1">
+              <div className="flex items-center gap-1 px-2 py-1">
+                <Card.Title className="min-w-0 flex-1 truncate" title={group.id}>
                   {group.name || group.id}
-                </span>
-                <span className="text-[11px] text-muted">{live.length ? `${live.length} live` : "empty"}</span>
+                </Card.Title>
+                <Text size="xs" variant="muted">
+                  {live.length ? `${live.length} live` : "empty"}
+                </Text>
                 <Menu
                   label={`${group.name || group.id} actions`}
                   items={[
@@ -185,37 +181,68 @@ export default function Sidebar({
                           : onDeleteGroup(group)
                   }
                 />
-              </header>
-              {channels.map((channel) => (
-                <Row
-                  key={channel.name}
-                  active={view?.gid === group.id && view.kind === "channel" && view.name === channel.name}
-                  onClick={() => onSelect({ gid: group.id, kind: "channel", name: channel.name })}
-                >
-                  <span className="w-3 text-center text-muted">#</span>
-                  <span className="flex-1 truncate">{channel.name}</span>
-                  <Unread n={unread.get(channelKey(group.id, channel.name)) ?? 0} />
-                </Row>
-              ))}
-              {(mine.length > 0 || fresh.length > 0) && <Heading>With you</Heading>}
-              {mine.map((t) => thread(group, t))}
-              {fresh.map((m) => (
-                <ThreadRow
-                  key={m.id}
-                  group={group}
-                  ids={[m.id]}
-                  active={dmActive(group.id, [m.id])}
-                  unread={0}
-                  onClick={() => onSelect({ gid: group.id, kind: "dm", ids: [m.id] })}
-                />
-              ))}
-              {theirs.length > 0 && <Heading>Between agents</Heading>}
-              {theirs.map((t) => thread(group, t))}
-            </section>
+              </div>
+              <ListBox
+                aria-label={`${group.name || group.id} conversations`}
+                selectionMode="single"
+                selectionBehavior="replace"
+                selectedKeys={selected}
+                onSelectionChange={select}
+              >
+                <ListBoxSection key="channels">
+                  {channels.map((channel) => {
+                    const key = channelKey(group.id, channel.name);
+                    const entry: View = { gid: group.id, kind: "channel", name: channel.name };
+                    views.set(key, entry);
+                    return (
+                      <ListBoxItem
+                        key={key}
+                        id={key}
+                        textValue={`#${channel.name}`}
+                        aria-label={`#${channel.name}`}
+                        className={row(current(entry))}
+                      >
+                        <Text size="xs" variant="muted" className="w-3 text-center" aria-hidden>
+                          #
+                        </Text>
+                        <Text size="sm" className="flex-1 truncate">
+                          {channel.name}
+                        </Text>
+                        <Unread n={unread.get(key) ?? 0} />
+                      </ListBoxItem>
+                    );
+                  })}
+                </ListBoxSection>
+                {(mine.length > 0 || fresh.length > 0) && (
+                  <ListBoxSection key="with-you">
+                    <Header>With you</Header>
+                    {mine.map(thread)}
+                    {fresh.map((m) => {
+                      const key = threadKey(group.id, [m.id]);
+                      const entry: View = { gid: group.id, kind: "dm", ids: [m.id] };
+                      views.set(key, entry);
+                      return (
+                        <ListBoxItem key={m.id} id={key} textValue={label(group, m.id) || m.id} className={row(current(entry))}>
+                          <Pins group={group} ids={[m.id]} />
+                          <Dot tone="live" />
+                        </ListBoxItem>
+                      );
+                    })}
+                  </ListBoxSection>
+                )}
+                {theirs.length > 0 && (
+                  <ListBoxSection key="between">
+                    <Header>Between agents</Header>
+                    {theirs.map(thread)}
+                  </ListBoxSection>
+                )}
+              </ListBox>
+            </Card>
           );
         })}
       </div>
-      <footer className="flex items-center gap-2 border-t border-separator px-4 py-2 text-xs text-muted">{footer}</footer>
-    </aside>
+      <Separator />
+      <footer className="flex items-center gap-2 px-4 py-2">{footer}</footer>
+    </Surface>
   );
 }

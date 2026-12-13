@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Button } from "@heroui/react";
+import { AlertDialog, Button, ListBox, ListBoxItem, Separator, Surface, Text } from "@heroui/react";
 import type { Member } from "../api";
 import { baseName } from "../lib";
-import { Menu, Pin, type MenuEntry } from "./Pin";
-import { ConfirmDialog, CopyField } from "./dialogs";
+import { Dot, Menu, Pin, type MenuEntry } from "./Pin";
+import { CopyField } from "./dialogs";
 
 type Pending = { member: Member; action: "kick" | "ban" | "delete" };
 
@@ -35,6 +35,7 @@ export default function MemberList({
 }) {
   const [confirm, setConfirm] = useState<Pending | null>(null);
   const where = channel && channel !== "all" ? `channel #${channel}` : "the group";
+  const confirmLabel = confirm ? confirm.action[0].toUpperCase() + confirm.action.slice(1) : "";
 
   const run = () => {
     if (!confirm) return;
@@ -44,13 +45,15 @@ export default function MemberList({
   };
 
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-l border-separator bg-surface">
-      <header className="flex items-center gap-2 border-b border-separator px-4 py-3">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-muted">Members · {members.length}</span>
+    <Surface className="flex h-full w-64 shrink-0 flex-col">
+      <header className="flex items-center gap-2 px-4 py-3">
+        <Text size="xs" variant="muted">
+          Members · {members.length}
+        </Text>
         <Button
           size="sm"
           variant="ghost"
-          className="ml-auto h-6 min-w-0 px-2 text-[10px] text-muted"
+          className="ml-auto"
           isDisabled={!canAdd}
           onPress={onAddMember}
           aria-label={`Add an agent to ${groupLabel}`}
@@ -58,6 +61,7 @@ export default function MemberList({
           add agent
         </Button>
       </header>
+      <Separator />
       <div className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
         {members.map((member) => {
           const self = member.id === humanId;
@@ -76,14 +80,14 @@ export default function MemberList({
               ? setConfirm({ member, action: a })
               : onAction(member, a as "pause" | "resume" | "unban");
           return (
-            <div key={member.id} className={`space-y-1.5 rounded-md px-2 py-1.5 hover:bg-default-hover ${member.alive ? "" : "opacity-50"}`}>
+            <div key={member.id} className={`space-y-1.5 px-2 py-1.5 ${member.alive ? "" : "opacity-50"}`}>
               <div className="flex items-center gap-2">
-                <span className={`size-1.5 shrink-0 rounded-full ${!member.alive ? "bg-muted" : member.paused ? "bg-warning" : "bg-success"}`} />
+                <Dot tone={!member.alive ? "gone" : member.paused ? "paused" : "live"} />
                 <Pin id={member.id} name={member.name} human={self} />
-                <span className="min-w-0 flex-1 truncate text-[11px] text-muted" title={member.cwd ?? undefined}>
+                <Text size="xs" variant="muted" className="min-w-0 flex-1 truncate" title={member.cwd ?? undefined}>
                   {member.name ? `${member.id} · ` : ""}
                   {!member.alive ? member.reason || "gone" : member.paused ? "paused" : baseName(member.cwd)}
-                </span>
+                </Text>
                 {items.length > 0 && <Menu label={`${member.name || member.id} actions`} items={items} onAction={act} />}
               </div>
               {member.alive && attaches[member.id] && <CopyField text={attaches[member.id]} label="attach" />}
@@ -92,32 +96,59 @@ export default function MemberList({
         })}
       </div>
       {channel && channel !== "all" && candidates.length > 0 && (
-        <div className="space-y-2 border-t border-separator p-3">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-muted">Add to #{channel}</p>
-          {candidates.map((member) => (
-            <Button key={member.id} size="sm" variant="tertiary" className="w-full justify-start" onPress={() => onChannelMember(member, "add")}>
-              + {member.name || member.id}
-            </Button>
-          ))}
+        <>
+        <Separator />
+        <div className="space-y-1 p-3">
+          <Text size="xs" variant="muted" className="px-2">
+            Add to #{channel}
+          </Text>
+          <ListBox
+            aria-label={`Agents to add to #${channel}`}
+            onAction={(key) => {
+              const member = candidates.find((c) => c.id === String(key));
+              if (member) onChannelMember(member, "add");
+            }}
+          >
+            {candidates.map((member) => (
+              <ListBoxItem key={member.id} id={member.id} textValue={member.name || member.id}>
+                <Text size="sm">+ {member.name || member.id}</Text>
+              </ListBoxItem>
+            ))}
+          </ListBox>
         </div>
+        </>
       )}
-      <ConfirmDialog
-        open={!!confirm}
-        title={confirm ? `${confirm.action[0].toUpperCase() + confirm.action.slice(1)} ${confirm.member.name || confirm.member.id}` : ""}
-        body={
-          confirm
-            ? confirm.action === "delete"
-              ? `Unregister ${confirm.member.id}, drop its pin and SIGTERM its process. This cannot be undone.`
-              : confirm.action === "ban"
-                ? `Remove ${confirm.member.id} from ${where} and block it from rejoining.`
-                : `Remove ${confirm.member.id} from ${where}. It can rejoin later.`
-            : ""
-        }
-        confirmLabel={confirm ? confirm.action[0].toUpperCase() + confirm.action.slice(1) : ""}
-        danger={confirm?.action !== "kick"}
-        onConfirm={run}
-        onClose={() => setConfirm(null)}
-      />
-    </aside>
+      <AlertDialog isOpen={!!confirm} onOpenChange={(open) => !open && setConfirm(null)}>
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog>
+            <AlertDialog.Header>
+              <AlertDialog.Icon status={confirm?.action === "kick" ? "warning" : "danger"} />
+              <AlertDialog.Heading>
+                {confirmLabel} {confirm?.member.name || confirm?.member.id}
+              </AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body>
+              <Text size="sm" variant="muted">
+                {confirm
+                  ? confirm.action === "delete"
+                    ? `Unregister ${confirm.member.id}, drop its pin and SIGTERM its process. This cannot be undone.`
+                    : confirm.action === "ban"
+                      ? `Remove ${confirm.member.id} from ${where} and block it from rejoining.`
+                      : `Remove ${confirm.member.id} from ${where}. It can rejoin later.`
+                  : ""}
+              </Text>
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button variant="tertiary" onPress={() => setConfirm(null)}>
+                Cancel
+              </Button>
+              <Button variant="danger" onPress={run}>
+                {confirmLabel}
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog>
+    </Surface>
   );
 }

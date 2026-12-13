@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Button, Chip } from "@heroui/react";
+import { Alert, Button, Chip, Separator, Skeleton, Surface, Text } from "@heroui/react";
 import {
   api,
   del,
@@ -18,7 +18,7 @@ import Sidebar from "./components/Sidebar";
 import MessagePane from "./components/MessagePane";
 import MemberList from "./components/MemberList";
 import Composer from "./components/Composer";
-import { Pin } from "./components/Pin";
+import { Dot, Pin } from "./components/Pin";
 import { AddMemberDialog, ConfirmDialog, NewChannelDialog, NewGroupDialog, RenameGroupDialog, SpawnDialog } from "./components/dialogs";
 import { channelKey, dmQuery, threadKey } from "./lib";
 import { useTheme } from "./theme";
@@ -457,7 +457,11 @@ export default function App() {
         {withYou && <Pin id={data?.server.humanId ?? "human"} human />}
         {view.ids.map((id, i) => (
           <span key={id} className="flex items-center gap-1.5">
-            {(i > 0 || withYou) && <span className="text-sm text-muted">↔</span>}
+            {(i > 0 || withYou) && (
+              <Text size="sm" variant="muted">
+                ↔
+              </Text>
+            )}
             <Pin id={id} name={nameOf(id)} />
           </span>
         ))}
@@ -468,7 +472,14 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
-      {error && <div className="bg-danger px-4 py-1.5 text-xs text-danger-foreground">{error}</div>}
+      {error && (
+        <Alert status="danger" className="m-2">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      )}
       <div className="flex min-h-0 flex-1">
         {data ? (
           <Sidebar
@@ -483,19 +494,19 @@ export default function App() {
             onDeleteGroup={setDeleteTarget}
             footer={
               <>
-                <span className={`size-2 rounded-full ${connected ? "bg-success" : "bg-muted"}`} aria-hidden />
-                <span>
+                <Dot tone={connected ? "live" : "gone"} size="sm" />
+                <Text size="xs" variant="muted">
                   {connected ? "live" : "reconnecting"} · :{data.server.port}
-                </span>
+                </Text>
                 {system ? (
-                  <span className="ml-auto" title="Colors follow the system theme (stylix)">
+                  <Text size="xs" variant="muted" className="ml-auto" title="Colors follow the system theme (stylix)">
                     system theme
-                  </span>
+                  </Text>
                 ) : (
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="ml-auto h-6 min-w-0 px-2"
+                  className="ml-auto"
                   aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
                   onPress={toggle}
                 >
@@ -506,13 +517,25 @@ export default function App() {
             }
           />
         ) : (
-          <aside className="w-72 shrink-0 border-r border-separator bg-surface" />
+          <Surface className="flex w-64 shrink-0 flex-col gap-2 p-3">
+            <Skeleton className="h-5 w-32" />
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-8 w-full" />
+            ))}
+          </Surface>
         )}
+        <Separator orientation="vertical" />
         <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex items-center gap-3 border-b border-separator px-4 py-3">
+          <header className="flex items-center gap-3 px-4 py-3">
             <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold">{heading}</h1>
-              <p className="truncate text-[11px] text-muted">{subtitle}</p>
+              <h1 className="truncate">
+                <Text size="lg" className="block truncate">
+                  {heading}
+                </Text>
+              </h1>
+              <Text size="xs" variant="muted" className="block truncate">
+                {subtitle}
+              </Text>
             </div>
             <div className="ml-auto flex items-center gap-2">
               {data?.server.pending.includes("createChannel") && (
@@ -522,15 +545,22 @@ export default function App() {
               )}
             </div>
           </header>
+          <Separator />
           {notice && (
-            <div className="border-b border-separator bg-danger/10 px-4 py-1.5 text-xs text-danger">
-              {notice}
-            </div>
+            <Alert status="danger" className="m-2">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Description>{notice}</Alert.Description>
+              </Alert.Content>
+            </Alert>
           )}
           {flash && (
-            <div className="border-b border-separator bg-success/10 px-4 py-1.5 text-xs text-success">
-              {flash}
-            </div>
+            <Alert status="success" className="m-2">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Description>{flash}</Alert.Description>
+              </Alert.Content>
+            </Alert>
           )}
           {data && (
             <MessagePane
@@ -552,6 +582,7 @@ export default function App() {
             />
           )}
         </main>
+        {group && data && <Separator orientation="vertical" />}
         {group && data && (
           <MemberList
             members={members}
