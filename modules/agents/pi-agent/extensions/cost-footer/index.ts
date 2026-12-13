@@ -62,6 +62,10 @@ export default function (pi: ExtensionAPI) {
   // Reset time from this window's own 429, shown until the collector's next
   // publish. Keyed by pool: a 429 on any group-A model applies to the shared bucket.
   let localReset: { pool: string; resetAt: number } | null = null;
+  // A reply this window got from the pool its row counts: the published 429 it
+  // still carries is disproven, so the row hides the countdown until the next
+  // collector publish (which drops the event and republishes `limited: false`).
+  let servedFree: { pool: string; at: number } | null = null;
   // Watch the state dir: the collector's atomic publish repaints every window
   // immediately, so footers converge instead of on independently-phased 30s polls.
   let stateWatcher: FSWatcher | null = null;
@@ -346,11 +350,11 @@ export default function (pi: ExtensionAPI) {
   // count stands alone instead of masquerading as a fraction of 1000.
   const freeRow = (f: FreeState): string => {
     const parts = [dim("reqs"), `${f.cache}`];
-    if (f.resetAt) {
-      const ms = f.resetAt - Date.now();
-      parts.push(sgr("31", `resets ${fmtDur(ms) ?? "soon"}`));
-    } else if (f.limited) {
-      parts.push(sgr("31", "limited"));
+    // Only a limited bucket gets a note: a reset time left over from an old 429
+    // would otherwise count down while the server answers requests fine.
+    if (f.limited) {
+      const ms = f.resetAt ? f.resetAt - Date.now() : null;
+      parts.push(sgr("31", ms != null ? `resets ${fmtDur(ms) ?? "soon"}` : "limited"));
     }
     return parts.join(" ");
   };
@@ -446,10 +450,24 @@ export default function (pi: ExtensionAPI) {
           if (localReset && localReset.pool === f.pool) {
             // Prefer the collector's value once published; drop ours then.
             if (f.resetAt) localReset = null;
-            else if (localReset.resetAt > Date.now()) f.resetAt = localReset.resetAt;
-            else localReset = null;
+            else if (localReset.resetAt > Date.now()) {
+              // Our own 429 landed before the collector republished, so show it
+              // now: freeRow only annotates a limited bucket.
+              f.resetAt = localReset.resetAt;
+              f.limited = true;
+            } else localReset = null;
           }
-          lines[0] += `  ${freeRow(f)}`;
+          if (servedFree && servedFree.pool === f.pool) {
+            // A reply served on this pool disproves the published 429: hide it
+            // until the collector republishes (it drops the event and clears
+            // `limited`). Only a state newer than the reply may reassert it.
+            if (state.updatedAt > servedFree.at) servedFree = null;
+            else {
+              f.limited = false;
+              f.resetAt = null;
+            }
+          }
+          append(freeRow(f));
         }
       } else if (!repainter) {
         // Just spawned: repaint quickly once the first state arrives.
@@ -542,6 +560,22 @@ export default function (pi: ExtensionAPI) {
     // Metering was started for a metered request, so only a metered reply may
     // release its claim; an unrelated cloud reply must not stop the sampler.
     if (isMeteredProvider(event?.message?.provider)) power.stop();
+    // A served reply on the row's own free pool disproves an earlier 429 there, so
+    // drop the event: the row must not count down while the server answers.
+    const m = ctx?.model;
+    if (
+      m &&
+      FREE_PROVIDERS.includes(event.message.provider) &&
+      modeOf(m) === "free" &&
+      keyOf(m.provider, m.id) === currentKey
+    ) {
+      localReset = null;
+      servedFree = { pool: freePoolOf(m.id), at: Date.now() };
+      try {
+        unlinkSync(rateLimitFile(freePoolOf(m.id)));
+      } catch {
+      }
+    }
     refresh(ctx);
   });
   pi.on("model_select", async (_e, ctx) => refresh(ctx));
@@ -560,6 +594,8 @@ export default function (pi: ExtensionAPI) {
         : null;
     const at = Date.now();
     const pool = freePoolOf(m.id);
+    // A fresh 429 outranks an earlier served reply: the countdown must return.
+    if (servedFree?.pool === pool) servedFree = null;
     try {
       const ev: RateLimitEvent = { at, retryAfter };
       writeAtomic(rateLimitFile(pool), JSON.stringify(ev));
@@ -592,6 +628,7 @@ export default function (pi: ExtensionAPI) {
     }
     stopWatcher();
     localReset = null;
+    servedFree = null;
   });
 
   pi.registerCommand("speed", {
