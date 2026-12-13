@@ -101,13 +101,31 @@ export default function (pi: ExtensionAPI) {
   };
   const fmtCost = (n: number) =>
     n > 0 && n < 1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+  // The model name owns the right end of the cost row, so the status row below keeps only
+  // statuses. Same text pi's footer printed there: the id, the thinking level when the model
+  // reasons, and the provider in parentheses when more than one provider is available.
+  const modelCell = (ctx: any): string => {
+    const m = ctx?.model;
+    if (!m?.id) return "";
+    const level = ctx?.thinkingLevel;
+    const name = m.reasoning
+      ? level && level !== "off"
+        ? `${m.id} • ${level}`
+        : `${m.id} • thinking off`
+      : m.id;
+    let providers = 0;
+    try {
+      providers = new Set((ctx?.modelRegistry?.getAvailable?.() ?? []).map((x: any) => x.provider)).size;
+    } catch {
+    }
+    return dim(providers > 1 ? `(${m.provider}) ${name}` : name);
+  };
+
   const isFreeModel = (m: any) => {
     if (!m?.cost) return true;
     return !m.cost.input && !m.cost.output && !m.cost.cacheRead && !m.cost.cacheWrite;
   };
 
-  // Only the dollars are rendered: pi's own footer already prints the session's
-  // ↑in / ↓out token counts two rows down, so repeating them here says nothing.
   const usage = (ctx: any) => {
     let cost = 0;
     for (const e of ctx.sessionManager.getBranch()) {
@@ -116,6 +134,46 @@ export default function (pi: ExtensionAPI) {
       cost += m.usage.cost.total;
     }
     return cost;
+  };
+
+  // The footer patch (patches/pi-footer-stats.mjs) drops pi's cwd row and its ↑in/↓out
+  // parts, so this row carries them. pi totals every entry that holds usage, not just
+  // assistant messages; match that or the numbers drift from the session's own.
+  const fmtTokens = (n: number): string =>
+    n < 1000
+      ? String(n)
+      : n < 10_000
+        ? `${(n / 1000).toFixed(1)}k`
+        : n < 1_000_000
+          ? `${Math.round(n / 1000)}k`
+          : n < 10_000_000
+            ? `${(n / 1_000_000).toFixed(1)}M`
+            : `${Math.round(n / 1_000_000)}M`;
+  const sessionTokens = (ctx: any) => {
+    const totals = { input: 0, output: 0 };
+    for (const e of ctx.sessionManager?.getEntries?.() ?? []) {
+      const u =
+        e.type === "usage"
+          ? e.usage
+          : e.type === "message"
+            ? e.message?.usage
+            : e.type === "branch_summary" || e.type === "compaction"
+              ? e.usage
+              : null;
+      if (!u) continue;
+      totals.input += u.input ?? 0;
+      totals.output += u.output ?? 0;
+    }
+    return totals;
+  };
+  // Same shape as pi's own footer: ~ for anything under $HOME, the absolute path otherwise.
+  const cwdLabel = (ctx: any): string => {
+    const cwd = String(ctx.sessionManager?.getCwd?.() ?? process.cwd());
+    const home = process.env.HOME || process.env.USERPROFILE;
+    if (!home) return cwd;
+    if (cwd === home) return "~";
+    const prefix = home.endsWith("/") ? home : `${home}/`;
+    return cwd.startsWith(prefix) ? `~${cwd.slice(home.length)}` : cwd;
   };
 
   // The endpoint reports the GO-plan quota of the key's account; the free
@@ -305,10 +363,10 @@ export default function (pi: ExtensionAPI) {
     // cannot attribute a shared draw, so the meter reports live draw only.
     const p = metered ? power.snapshot() : null;
     // A metered model has no per-token price to state; the rolling costs below
-    // are the answer, so it leads with the bolt instead of "free".
-    const parts = p
-      ? [sgr("33", "⚡")]
-      : [sgr("36", "◆"), free ? dim("free") : sgr("1", fmtCost(cost))];
+    // are the answer, so it leads with the bolt. A free model has no figure to
+    // state either and the request row already names what it is, so it leads with
+    // nothing; a priced model leads with the bold figure alone.
+    const parts = p ? [sgr("33", "⚡")] : free ? [] : [sgr("1", fmtCost(cost))];
     if (p) {
       if (p.sampling) parts.push(`${p.watts.toFixed(0)}W`);
       if (p.windows.length) {
@@ -336,7 +394,9 @@ export default function (pi: ExtensionAPI) {
       // Release the claim too: leaving it held would keep accruing joules for a
       // meter the user has switched off.
       power.drain();
-      ctx.ui.setWidget("cost", undefined);
+      // The model name lives on this widget's first row, so keep that row when the meter is off
+      // rather than dropping the only place the model is shown.
+      ctx.ui.setWidget("cost", () => new WidgetRows([""], modelCell(ctx)), { placement: "belowEditor" });
       if (currentKey) {
         removeHeartbeat(currentKey);
         currentKey = null;
@@ -354,9 +414,14 @@ export default function (pi: ExtensionAPI) {
     }
     const cost = usage(ctx);
     const metered = meteringEnabled() && isMetered(ctx);
-    const lines = [
-      costLine(cost, isFreeModel(ctx.model), metered),
-    ];
+    // First-row cells right of the cwd, in reading order: the request count, the token totals,
+    // then the speed. They are split by the same dot that splits the model from its thinking
+    // level; budget rows go below the first row.
+    const cells: string[] = [];
+    const lines: string[] = [];
+    const append = (cell: string) => {
+      if (cell) cells.push(cell);
+    };
 
     const m = ctx.model;
     const mode = modeOf(m);
@@ -394,9 +459,19 @@ export default function (pi: ExtensionAPI) {
         }, 3_000);
       }
     }
+    // pi's own footer no longer prints the token totals, so this row carries them between the
+    // request count and the speed.
+    const totals = sessionTokens(ctx);
+    const tokenCell = [
+      totals.input ? `↑${fmtTokens(totals.input)}` : "",
+      totals.output ? `↓${fmtTokens(totals.output)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (tokenCell) append(dim(tokenCell));
     if (speedOn && lastRate != null) {
       const avg = speedMs ? speedTokens / (speedMs / 1000) : 0;
-      lines[0] += dim(`  ${lastRate.toFixed(1)} tok/s, avg ${avg.toFixed(1)}`);
+      append(dim(`${lastRate.toFixed(1)} tok/s, avg ${avg.toFixed(1)}`));
     }
     // A metered local model has no collector mode; its rolling windows are
     // written by whichever window holds the sampling claim.
@@ -412,8 +487,19 @@ export default function (pi: ExtensionAPI) {
         refresh(lastCtx);
       }, SAMPLE_MS);
     }
-    // Leading space matches the padding pi's own string widgets add.
-    ctx.ui.setWidget("cost", () => new WidgetRows(lines.map((l) => ` ${l}`)), { placement: "belowEditor" });
+    // pi's own footer no longer prints the cwd, so this row leads with it: folder, cost or
+    // request count, token totals, speed. Budget rows follow on their own rows.
+    const row = [dim(cwdLabel(ctx)), costLine(cost, isFreeModel(ctx.model), metered), ...cells]
+      .filter(Boolean)
+      .join(` ${dim("•")} `);
+    lines.unshift(row);
+    // Leading space matches the padding pi's own string widgets add. The model cell is pinned to
+    // the right edge of the first row, where the usage cells leave room for it.
+    ctx.ui.setWidget(
+      "cost",
+      () => new WidgetRows(lines.filter((l) => l !== "").map((l) => ` ${l}`), modelCell(ctx)),
+      { placement: "belowEditor" },
+    );
   };
 
   // -- hooks --

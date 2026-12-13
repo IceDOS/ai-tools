@@ -167,7 +167,8 @@ maxDepth = 2
 maxParallel = 4
 
 [icedos.ai-tools.agents.pi-agent.extensions.meters]
-# cost-footer: live session cost below the editor; /cost toggles it. Token counts stay in pi's own footer.
+# cost-footer: live session cost below the editor; /cost toggles it. Its first line also leads with
+# the cwd and the session's ↑in/↓out totals, which the footer patch drops from pi's own rows.
 cost = true
 # Output tok/s per response and the session average in the cost footer; /speed toggles it.
 speed = true
