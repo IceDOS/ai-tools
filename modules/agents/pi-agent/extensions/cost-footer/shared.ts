@@ -28,14 +28,6 @@ export const FREE_WINDOW_MS = 5 * 3600 * 1000;
 import { PROVIDER_ID } from "../free-models.ts";
 export { FREE_MODEL_POOLS, poolModels as FREE_POOL_MODELS, poolOf as freePoolOf } from "../free-models.ts";
 export const FREE_PROVIDERS = ["opencode", PROVIDER_ID];
-// Measured caps per pool, keyed like the pool list (a model that is its own pool uses its id).
-// A pool the catalog retired loses its entry here; a pool with no measurement falls back to
-// FREE_CAP_DEFAULT, which is a guess but never hides a row.
-export const FREE_POOL_CAPS: Record<string, number> = {
-  shared: 1000,
-  nemotron: 1000,
-};
-export const FREE_CAP_DEFAULT = 1000;
 // Provider percentages are rounded, so polling each event buys nothing.
 export const USAGE_TTL_MS = 60_000;
 // Burn-rate estimates use percent samples from the last 15 minutes.

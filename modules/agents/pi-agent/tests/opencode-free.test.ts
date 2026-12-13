@@ -23,7 +23,6 @@ import {
   stalePools,
   writeCatalogCache,
 } from "../extensions/free-models.ts";
-import { FREE_POOL_CAPS } from "../extensions/cost-footer/shared.ts";
 
 function testMultibyteSse() {
   const greekAndEmoji = "Καλημέρα κόσμε! 🚀✨";
@@ -463,13 +462,6 @@ function testPoolInvariants() {
   const retired = parseServedModels(served([freeChat("big-pickle")]));
   assert.deepStrictEqual(stalePools(retired), ["nemotron:nemotron-3.5-lightning-free"]);
   assert.deepStrictEqual(stalePools([]), ["shared:big-pickle", "nemotron:nemotron-3.5-lightning-free"]);
-
-  // Caps are keyed by pool, and an unlisted model is its own pool, so a cap key must be one of
-  // the measured pools or a model id - never an empty string left behind by a rename.
-  for (const pool of Object.keys(FREE_POOL_CAPS)) {
-    assert.ok(pool.length > 0, "cap keys are non-empty");
-    assert.ok(pool in FREE_MODEL_POOLS || /^[a-z0-9][a-z0-9.-]*$/.test(pool), `suspect cap key ${pool}`);
-  }
 }
 
 function testCatalogCache() {

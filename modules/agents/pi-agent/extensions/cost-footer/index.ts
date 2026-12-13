@@ -18,8 +18,6 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { WidgetRows } from "../widget-rows.ts";
 import {
-  FREE_CAP_DEFAULT,
-  FREE_POOL_CAPS,
   FREE_PROVIDERS,
   LOCK_STALE_MS,
   OGO_PROVIDER,
@@ -285,17 +283,11 @@ export default function (pi: ExtensionAPI) {
         `${dim("resets")} ${fmtReset(w.resetsAt) ?? "?"}`,
       ].join("  ");
     });
-  // Free row: local per-IP count against the measured cap, plus the reset time
-  // from the 429's Retry-After. No countdown after an IP change (fresh bucket).
+  // Free row: the local per-IP request count, plus the reset time from the 429's
+  // Retry-After. opencode serves one cap per server and won't state it, so the
+  // count stands alone instead of masquerading as a fraction of 1000.
   const freeRow = (f: FreeState): string => {
-    const cap = FREE_POOL_CAPS[f.pool] ?? FREE_CAP_DEFAULT;
-    const pct = Math.min(100, Math.round((f.cache / cap) * 100));
-    const parts = [
-      dim("reqs"),
-      `${f.cache}/${cap}`,
-      bar(pct),
-      sgr(sev(pct), `${String(pct).padStart(3)}%`),
-    ];
+    const parts = [dim("reqs"), `${f.cache}`];
     if (f.resetAt) {
       const ms = f.resetAt - Date.now();
       parts.push(sgr("31", `resets ${fmtDur(ms) ?? "soon"}`));
