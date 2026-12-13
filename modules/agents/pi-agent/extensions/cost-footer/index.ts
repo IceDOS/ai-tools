@@ -352,7 +352,7 @@ export default function (pi: ExtensionAPI) {
     } else if (f.limited) {
       parts.push(sgr("31", "limited"));
     }
-    return parts.join("  ");
+    return parts.join(" ");
   };
 
   const fmtPower = (n: number, cur: string) =>
