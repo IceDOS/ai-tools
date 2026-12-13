@@ -101,12 +101,6 @@ export default function (pi: ExtensionAPI) {
     const filled = Math.max(0, Math.min(BAR_CELLS, Math.round((p / 100) * BAR_CELLS)));
     return sgr(sev(p), "▰".repeat(filled)) + dim("▱".repeat(BAR_CELLS - filled));
   };
-  const fmtTokens = (n: number) =>
-    n < 1000
-      ? `${n}`
-      : n < 1_000_000
-        ? `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)}k`
-        : `${(n / 1_000_000).toFixed(1)}M`;
   const fmtCost = (n: number) =>
     n > 0 && n < 1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
   const isFreeModel = (m: any) => {
@@ -114,16 +108,16 @@ export default function (pi: ExtensionAPI) {
     return !m.cost.input && !m.cost.output && !m.cost.cacheRead && !m.cost.cacheWrite;
   };
 
+  // Only the dollars are rendered: pi's own footer already prints the session's
+  // ↑in / ↓out token counts two rows down, so repeating them here says nothing.
   const usage = (ctx: any) => {
-    let input = 0, output = 0, cost = 0;
+    let cost = 0;
     for (const e of ctx.sessionManager.getBranch()) {
       if (e.type !== "message" || e.message.role !== "assistant") continue;
       const m = e.message as AssistantMessage;
-      input += m.usage.input;
-      output += m.usage.output;
       cost += m.usage.cost.total;
     }
-    return { input, output, cost };
+    return cost;
   };
 
   // The endpoint reports the GO-plan quota of the key's account; the free
@@ -314,11 +308,7 @@ export default function (pi: ExtensionAPI) {
   const fmtPower = (n: number, cur: string) =>
     n > 0 && n < 0.01 ? `${cur}${n.toFixed(4)}` : `${cur}${n.toFixed(2)}`;
 
-  const costLine = (
-    usage: { input: number; output: number; cost: number },
-    free: boolean,
-    metered: boolean,
-  ) => {
+  const costLine = (cost: number, free: boolean, metered: boolean) => {
     // Electricity is a property of the machine, not of a session: one sensor
     // cannot attribute a shared draw, so the meter reports live draw only.
     const p = metered ? power.snapshot() : null;
@@ -326,8 +316,7 @@ export default function (pi: ExtensionAPI) {
     // are the answer, so it leads with the bolt instead of "free".
     const parts = p
       ? [sgr("33", "⚡")]
-      : [sgr("36", "◆"), free ? dim("free") : sgr("1", fmtCost(usage.cost))];
-    parts.push(`↑${fmtTokens(usage.input)}`, `↓${fmtTokens(usage.output)}`);
+      : [sgr("36", "◆"), free ? dim("free") : sgr("1", fmtCost(cost))];
     if (p) {
       if (p.sampling) parts.push(`${p.watts.toFixed(0)}W`);
       if (p.windows.length) {
@@ -371,10 +360,10 @@ export default function (pi: ExtensionAPI) {
       }
       return;
     }
-    const { input, output, cost } = usage(ctx);
+    const cost = usage(ctx);
     const metered = meteringEnabled() && isMetered(ctx);
     const lines = [
-      costLine({ input, output, cost }, isFreeModel(ctx.model), metered),
+      costLine(cost, isFreeModel(ctx.model), metered),
     ];
 
     if (speedOn && lastRate != null) {
