@@ -85,53 +85,52 @@
           ];
 
           # `//` is shallow, so every agent key stays inside one `agents` value.
-          icedos.ai-tools =
-            {
-              skills.pool.agent-relay-scripts = builtins.readFile ./skills/agent-relay-scripts/SKILL.md;
-              skills.pool.agent-relay-planner = builtins.readFile ./skills/agent-relay-planner/SKILL.md;
-              skills.pool.agent-relay-worker = builtins.readFile ./skills/agent-relay-worker/SKILL.md;
+          icedos.ai-tools = {
+            skills.pool.agent-relay-scripts = builtins.readFile ./skills/agent-relay-scripts/SKILL.md;
+            skills.pool.agent-relay-planner = builtins.readFile ./skills/agent-relay-planner/SKILL.md;
+            skills.pool.agent-relay-worker = builtins.readFile ./skills/agent-relay-worker/SKILL.md;
 
-              agents =
-                { }
-                // optionalAttrs (has "pi-agent") {
-                  pi-agent.extensions.inline.agent-relay = ''
-                    export { default } from "${lib'}/pi-extension.ts";
-                  '';
-                }
-                // optionalAttrs (has "claude-code") {
-                  claude-code.extraArgs = [
-                    "--mcp-config"
-                    "${claudeMcpConfig}"
-                    # One argv entry: as a separate value the variadic flag eats the next positional,
-                    # which is the user's prompt ("entries must be tagged").
-                    "--dangerously-load-development-channels=server:agent-relay"
-                  ];
-                }
-                // optionalAttrs (has "antigravity") {
-                  antigravity = {
-                    extra-mcp-servers.agent-relay = {
-                      command = "${pkg}/bin/agent-relay-mcp";
-                      args = [ "agy" ];
-                    };
-                    launchWrapper = [ "${pkg}/bin/agent-relay-agy" ];
+            agents =
+              { }
+              // optionalAttrs (has "pi-agent") {
+                pi-agent.extensions.inline.agent-relay = ''
+                  export { default } from "${lib'}/pi-extension.ts";
+                '';
+              }
+              // optionalAttrs (has "claude-code") {
+                claude-code.extraArgs = [
+                  "--mcp-config"
+                  "${claudeMcpConfig}"
+                  # One argv entry: as a separate value the variadic flag eats the next positional,
+                  # which is the user's prompt ("entries must be tagged").
+                  "--dangerously-load-development-channels=server:agent-relay"
+                ];
+              }
+              // optionalAttrs (has "antigravity") {
+                antigravity = {
+                  extra-mcp-servers.agent-relay = {
+                    command = "${pkg}/bin/agent-relay-mcp";
+                    args = [ "agy" ];
                   };
-                }
-                // optionalAttrs (has "opencode") {
-                  opencode = {
-                    plugins = [ "${lib'}/opencode" ];
-                    extra-mcp-servers.agent-relay = {
-                      type = "local";
-                      command = [
-                        "${pkg}/bin/agent-relay-mcp"
-                        "opencode"
-                      ];
-                    };
+                  launchWrapper = [ "${pkg}/bin/agent-relay-agy" ];
+                };
+              }
+              // optionalAttrs (has "opencode") {
+                opencode = {
+                  plugins = [ "${lib'}/opencode" ];
+                  extra-mcp-servers.agent-relay = {
+                    type = "local";
+                    command = [
+                      "${pkg}/bin/agent-relay-mcp"
+                      "opencode"
+                    ];
                   };
                 };
-            }
-            // optionalAttrs (has "agent-launch") {
-              integrations.agent-launch.relayIds = true;
-            };
+              };
+          }
+          // optionalAttrs (has "agent-launch") {
+            integrations.agent-launch.relayIds = true;
+          };
 
           home-manager.sharedModules = [
             (

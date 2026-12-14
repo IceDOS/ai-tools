@@ -34,9 +34,7 @@ in
         # excluded skill names.
         pool = lib.genAttrs agents (_: {
           skills = mkAttrsOfOption { default = { }; } lib.types.lines;
-          plugins = mkAttrsOfOption { default = { }; } (
-            lib.types.either lib.types.path lib.types.str
-          );
+          plugins = mkAttrsOfOption { default = { }; } (lib.types.either lib.types.path lib.types.str);
           globalPlugins = mkStrListOption { default = [ ]; };
           excludeSkills = mkStrListOption { default = [ ]; };
         });
