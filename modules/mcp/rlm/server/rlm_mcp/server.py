@@ -6,6 +6,7 @@ try:
 except ImportError:
     from mcp.server.fastmcp import Context, FastMCP
 
+from .output import cap_text, fit_reply
 from .service import RlmService
 
 
@@ -35,10 +36,11 @@ def build_app(service: RlmService) -> FastMCP:
         Keep large data in variables and print small slices."""
         sid = _extract_session_id(ctx)
         result = await anyio.to_thread.run_sync(service.ipython, code, sid)
+        text, images = fit_reply(str(result), getattr(result, "images", []))
         contents: list[mtypes.TextContent | mtypes.ImageContent] = [
-            mtypes.TextContent(type="text", text=str(result))
+            mtypes.TextContent(type="text", text=text)
         ]
-        for img in getattr(result, "images", []):
+        for img in images:
             contents.append(
                 mtypes.ImageContent(type="image", data=img["data"], mimeType=img["mime"])
             )
@@ -47,17 +49,17 @@ def build_app(service: RlmService) -> FastMCP:
     @app.tool()
     async def rlm_status(ctx: Context | None = None) -> str:
         """Show the conversation, model for children, recursion depth, kernel state, snapshot and log paths."""
-        return service.status(_extract_session_id(ctx))
+        return cap_text(service.status(_extract_session_id(ctx)))
 
     @app.tool()
     async def rlm_restart(ctx: Context | None = None) -> str:
         """Kill the kernel. The next ipython call starts with an empty namespace."""
-        return await anyio.to_thread.run_sync(service.restart, _extract_session_id(ctx))
+        return cap_text(await anyio.to_thread.run_sync(service.restart, _extract_session_id(ctx)))
 
     @app.tool()
     async def rlm_set_depth(depth: int, ctx: Context | None = None) -> str:
         """Set the rlm() recursion limit for this session. 0 turns recursion off."""
-        return service.set_depth(depth)
+        return cap_text(service.set_depth(depth))
 
     @app.tool()
     async def refine(
@@ -65,20 +67,22 @@ def build_app(service: RlmService) -> FastMCP:
     ) -> str:
         """Run a harness refinement now: a child model reviews this conversation and edits the persistent
         memories and policies injected into future sessions. global_scope=True targets the cross-session store."""
-        return await anyio.to_thread.run_sync(
-            service.refine_now, instructions or None, global_scope, _extract_session_id(ctx)
+        return cap_text(
+            await anyio.to_thread.run_sync(
+                service.refine_now, instructions or None, global_scope, _extract_session_id(ctx)
+            )
         )
 
     @app.tool()
     async def refine_list(ctx: Context | None = None) -> str:
         """List the current harness entries (global and this conversation's local ones)."""
-        return service.refine_list(_extract_session_id(ctx))
+        return cap_text(service.refine_list(_extract_session_id(ctx)))
 
     @app.tool()
     async def rlm_children(ctx: Context | None = None) -> str:
         """List this conversation's rlm() children as a table to print verbatim: state
         (running, lost, ok, failed), depth, elapsed time, turns or stream steps, tokens, model, parent,
         the last stream event while running, and a prompt preview, then each child's log file."""
-        return service.children(_extract_session_id(ctx))
+        return cap_text(service.children(_extract_session_id(ctx)))
 
     return app

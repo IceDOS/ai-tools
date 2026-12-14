@@ -7,6 +7,10 @@ STDOUT_MAX_LINES = 2_000
 REPR_MAX_BYTES = 16 * 1024
 REPR_MAX_LINES = 200
 STDERR_MAX_BYTES = 16 * 1024
+# agy's go-sdk MCP client rejects frames over 16 MiB and never retries the server.
+REPLY_MAX_BYTES = 12 * 1024 * 1024
+# JSON-RPC envelope and result fields around the serialized content list.
+REPLY_ENVELOPE_BYTES = 1024
 
 
 def truncate_head(text: str, max_bytes: int, max_lines: int) -> tuple[str, bool, int, int]:
@@ -47,3 +51,67 @@ def format_result(result: ExecResult, child_count: int, usage: dict) -> str:
     if child_count:
         parts.append(f"[rlm children: {child_count}, usage: {json.dumps(usage)}]")
     return "\n".join(parts) if parts else "(no output)"
+
+
+def reply_bytes(text: str, images: list[dict]) -> int:
+    """Serialized bytes of one tools/call reply, envelope included."""
+    content = [{"type": "text", "text": text}]
+    content.extend({"type": "image", "data": img["data"], "mimeType": img["mime"]} for img in images)
+    return len(json.dumps(content, separators=(",", ":"), ensure_ascii=False).encode()) + REPLY_ENVELOPE_BYTES
+
+
+def _image_bytes(img: dict) -> int:
+    return int(img["bytes"]) if "bytes" in img else len(img["data"]) * 3 // 4
+
+
+def _size(n: int) -> str:
+    if n < 1024 * 1024:
+        return f"{n / 1024:.0f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def _note(dropped: list[tuple[int, dict]], would_be: int, max_bytes: int) -> str:
+    if not dropped:
+        return ""
+    items = ", ".join(f"#{i} ({img['mime']}, {_size(_image_bytes(img))})" for i, img in dropped)
+    return (
+        f"\n[dropped {items}: the full reply was {_size(would_be)},"
+        f" over the {_size(max_bytes)} reply budget]"
+    )
+
+
+def cap_text(text: str, max_bytes: int = REPLY_MAX_BYTES) -> str:
+    """Truncate plain text so a text-only reply fits max_bytes."""
+    if reply_bytes(text, []) <= max_bytes:
+        return text
+    marker = "\n[reply text truncated to fit the reply budget]"
+    data = text.encode()
+    for _ in range(8):
+        excess = reply_bytes(data.decode(errors="ignore") + marker, []) - max_bytes
+        if excess <= 0:
+            return data.decode(errors="ignore") + marker
+        if excess >= len(data):
+            return marker.strip()
+        data = data[:-excess]
+    return marker.strip()
+
+
+def fit_reply(text: str, images: list[dict], max_bytes: int = REPLY_MAX_BYTES) -> tuple[str, list[dict]]:
+    """Trim a reply under max_bytes: drop trailing images with a note, then truncate text if still over."""
+    text = str(text)
+    if reply_bytes(text, images) <= max_bytes:
+        return text, images
+    would_be = reply_bytes(text, images)
+    kept = list(images)
+    dropped: list[tuple[int, dict]] = []
+    while kept:
+        note = _note(dropped, would_be, max_bytes)
+        candidate = text + note
+        if reply_bytes(candidate, kept) <= max_bytes:
+            return candidate, kept
+        dropped.insert(0, (len(kept), kept.pop()))
+    note = _note(dropped, would_be, max_bytes)
+    if note:
+        room = max(1, max_bytes - len(note.encode()) - REPLY_ENVELOPE_BYTES)
+        return cap_text(text, room) + note, []
+    return cap_text(text, max_bytes), []

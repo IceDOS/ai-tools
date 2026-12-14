@@ -91,7 +91,7 @@ def show_image(target):
     idx = len(existing)
     meta_path = _os.path.join(_RLM_IMAGE_DIR, f"image_{idx}.json")
     with open(meta_path, "w", encoding="utf-8") as f:
-        _json.dump({"data": b64, "mime": mime}, f)
+        _json.dump({"data": b64, "mime": mime, "bytes": len(data)}, f)
     return f"<Image: {mime}, {len(data)} bytes>"
 
 import __main__ as _rlm_k
