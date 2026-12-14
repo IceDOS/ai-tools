@@ -897,3 +897,40 @@ test("upload stores the file under the state dir and serves images inline, other
     await run.close();
   }
 });
+
+test("/api/send passes expectsReply through to the human send", async () => {
+  const alive = new Set([process.pid]);
+  const { relay } = tmpRelay(alive);
+  const a = relay.register({ kind: "pi", pid: process.pid, cwd: "/x" });
+  const b = relay.register({ kind: "claude", pid: process.pid, cwd: "/y" });
+  const g = relay.link(a.id, b.id);
+  const run = await start(relay);
+  try {
+    const post = (body: unknown) =>
+      request(run.port, {
+        method: "POST",
+        path: "/api/send",
+        headers: { "content-type": "application/json", origin: `http://127.0.0.1:${run.port}` },
+        body: JSON.stringify(body),
+      });
+
+    const marked = await post({ group: g.id, to: b.id, text: "needs an answer", expectsReply: true });
+    assert.equal(marked.status, 200, marked.body);
+    const first = relay.pending(b.id).at(-1)!;
+    assert.equal(first.expectsReply, true);
+    // Handed to the agent, the flag becomes that agent's owed reply: the point of the toggle.
+    relay.delivered(first);
+    assert.equal(relay.owed(b.id).at(-1)?.short, first.short);
+
+    // The UI reads the marker off the history line, so the flag must survive the round trip.
+    const hist = JSON.parse((await request(run.port, { path: `/api/history?group=${g.id}&dm=human,${b.id}` })).body);
+    const line = hist.items.filter((i: { type: string; text?: string }) => i.type === "message" && i.text === "needs an answer").at(-1);
+    assert.equal(line?.expectsReply, true);
+
+    const plain = await post({ group: g.id, to: b.id, text: "no answer needed" });
+    assert.equal(plain.status, 200, plain.body);
+    assert.equal(relay.pending(b.id).at(-1)?.expectsReply, undefined);
+  } finally {
+    await run.close();
+  }
+});

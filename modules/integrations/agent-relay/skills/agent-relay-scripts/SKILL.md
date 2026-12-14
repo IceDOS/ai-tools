@@ -9,6 +9,8 @@ The `icedos ai relay` command pushes messages into an agent's relay inbox withou
 
 The agent sees a script message as `[relay from script "name" ... , msg <short> <hh:mm:ss>]`. When the script runs under an agent session, the header adds `on behalf of <kind> <id>`: the message counts as that agent's own, the agent answers there with `relay_send` (optionally `in_reply_to`, `supersedes` or `cancels` with the short id) and can check `relay_status` for delivery.
 
+`send --expects-reply` marks a message the receiver owes an answer to, but the debt only exists when the script has an answer address: `ask`, or a `send` running under an agent session. A standalone `send` cannot be answered, so it owes nothing. The debt stays in the receiver's `owed replies` block in `relay_status` until the session replies naming the message or dismisses it. `ask` sets the flag itself.
+
 ## Security model
 
 The relay directory (`$XDG_RUNTIME_DIR/agent-relay`) uses permissions `0700`. Only processes running as the same Unix user can access or write to it. Scripts skip group linking because file system permissions isolate user sessions.

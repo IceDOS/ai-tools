@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { CONTINUE_HINT, runHook } from "../hook.ts";
 import { Relay } from "../core.ts";
 import { tmpRelay } from "./helpers.ts";
+import { owedReminder } from "../tools.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
@@ -343,4 +344,56 @@ test("agy-pre-invocation follows a conversation switch to its pinned ID", () => 
   assert.notEqual(fresh.id, old.id);
   runHook("agy-pre-invocation", JSON.stringify({ lastUserInput: "hi", conversationId: "c-old" }), relay, 300, {}, () => "/c");
   assert.equal(relay.findByPid([300], ["agy"])!.id, old.id);
+});
+
+// A delivered message that expects a reply is what the owed ledger holds.
+function owe(relay: Relay, from: string, to: string, text: string): string {
+  const sent = relay.send(from, to, text, 10, { expectsReply: true }).msgs[0];
+  relay.delivered(relay.pending(to)[0]);
+  return sent.short;
+}
+
+test("claude-prompt adds the owed reminder to the context it returns", () => {
+  const { relay, a, c } = claudeAndPi();
+  assert.equal(runHook("claude-prompt", JSON.stringify({ prompt: "human prompt" }), relay, 200, {}), "");
+  const short = owe(relay, a.id, c.id, "please answer");
+  const out = runHook("claude-prompt", JSON.stringify({ prompt: "human prompt" }), relay, 200, {});
+  assert.equal(out, `${owedReminder(relay, c.id)}\n`);
+  assert.match(out, new RegExp(short));
+});
+
+test("claude-stop blocks once per owed id and repeats the reminder", () => {
+  const { relay, a, c } = claudeAndPi();
+  assert.equal(runHook("claude-stop", "{}", relay, 200, {}), "");
+  const short = owe(relay, a.id, c.id, "please answer");
+  const out = JSON.parse(runHook("claude-stop", "{}", relay, 200, {}));
+  assert.equal(out.decision, "block");
+  assert.equal(out.reason, owedReminder(relay, c.id));
+  assert.match(out.reason, new RegExp(short));
+  assert.equal(runHook("claude-stop", "{}", relay, 200, {}), "", "one block per owed id");
+});
+
+test("agy-pre-invocation injects the reminder even with no mail", () => {
+  const { relay } = tmpRelay();
+  const a = relay.register({ kind: "pi", pid: 100, cwd: "/a", id: "aaaa1" });
+  const g = relay.register({ kind: "agy", pid: 300, cwd: "/c", id: "cccc3" });
+  relay.link(a.id, g.id);
+  assert.equal(runHook("agy-pre-invocation", JSON.stringify({ lastUserInput: "work" }), relay, 300, {}), "{}");
+  owe(relay, a.id, g.id, "please answer");
+  const out = JSON.parse(runHook("agy-pre-invocation", JSON.stringify({ lastUserInput: "work" }), relay, 300, {}));
+  assert.equal(out.injectSteps[0].systemMessage.systemMessage, owedReminder(relay, g.id));
+});
+
+test("agy-stop continues once per owed id", () => {
+  const { relay } = tmpRelay();
+  const a = relay.register({ kind: "pi", pid: 100, cwd: "/a", id: "aaaa1" });
+  const g = relay.register({ kind: "agy", pid: 300, cwd: "/c", id: "cccc3" });
+  relay.link(a.id, g.id);
+  assert.equal(runHook("agy-stop", "{}", relay, 300, {}), "{}");
+  const short = owe(relay, a.id, g.id, "please answer");
+  const out = JSON.parse(runHook("agy-stop", "{}", relay, 300, {}));
+  assert.equal(out.decision, "continue");
+  assert.equal(out.reason, owedReminder(relay, g.id));
+  assert.match(out.reason, new RegExp(short));
+  assert.equal(runHook("agy-stop", "{}", relay, 300, {}), "{}", "one continue per owed id");
 });

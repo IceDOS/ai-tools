@@ -612,6 +612,16 @@
                 echo "warning: failed to apply pi-clm-native-compaction-overflow.patch to $dir" >&2
               fi
             fi
+            # Appended, not patched: a reinstall drops it and the next start re-adds it.
+            brief="$dir/steering/house-brief.md"
+            if [ -f "$brief" ] && ! ${pkgs.gnugrep}/bin/grep -q "icedos:done-needs-tool-result" "$brief"; then
+              cat >> "$brief" <<'EOF'
+
+            <!-- icedos:done-needs-tool-result -->
+            - Record an action as done only when its tool result is in the span you keep (for a relay
+              report, the message id `relay_send` returned). Planned or intended actions stay pending.
+            EOF
+            fi
           '';
 
           patchPiRlmScript = pkgs.writeShellScript "pi-rlm-patch" ''

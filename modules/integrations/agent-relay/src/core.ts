@@ -230,6 +230,8 @@ export interface Message {
   state?: MsgState;
   stateAt?: string;
   inReplyTo?: string;
+  // The receiver owes an answer until it replies naming this message or dismisses it.
+  expectsReply?: boolean;
   supersedes?: string[];
   cancels?: string[];
   supersededBy?: string;
@@ -285,6 +287,7 @@ export interface HistoryMessage {
   text: string;
   channel?: string;
   inReplyTo?: string;
+  expectsReply?: boolean;
   supersedes?: string[];
   cancels?: string[];
 }
@@ -341,6 +344,7 @@ export interface SentRef {
 
 export interface SendOptions {
   inReplyTo?: string;
+  expectsReply?: boolean;
   supersedes?: string[];
   cancels?: string[];
 }
@@ -360,6 +364,27 @@ export interface StatusRow {
   state: MsgState;
   stateAt?: string;
   reason?: string;
+  inReplyTo?: string;
+  expectsReply?: boolean;
+}
+
+// A message this session was handed that still expects an answer from it.
+export interface OwedRow {
+  id: string;
+  short: string;
+  from: { id: string; name?: string };
+  ts: string;
+  preview: string;
+}
+
+// The receiver's side of the ledger: one row per message another session handed to this one.
+export interface ReceivedRow {
+  id: string;
+  short: string;
+  from: string;
+  name?: string;
+  ts: string;
+  answered: boolean;
 }
 
 // Sender-side ledger row. Survives removal of the inbox file, so relay_status can answer later.
@@ -373,6 +398,8 @@ interface LedgerRow {
   stateAt?: string;
   h: string;
   len: number;
+  inReplyTo?: string;
+  expectsReply?: boolean;
   notice?: true;
   reason?: string;
 }
@@ -426,6 +453,26 @@ export function capText(text: string, maxBytes = MAX_TEXT_BYTES): string {
 
 const clock = (ts: string): string => (ts ? ts.slice(11, 19) : "");
 
+const PREVIEW_CHARS = 80;
+// One line, cut to about a status row's width.
+const previewOf = (text: string): string => {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > PREVIEW_CHARS ? `${one.slice(0, PREVIEW_CHARS - 3)}...` : one;
+};
+
+// The session an answer to m goes to: a script that asked (reply) keeps its own id, one acting for an
+// agent answers to that agent, and a script with neither cannot be answered at all.
+function replyTo(m: Message): { id: string; name?: string } | undefined {
+  const f = m.from;
+  // The user has no session record of their own; a debt held by them answers to "human".
+  if (f.kind === "human") return { id: HUMAN_ID, name: "human" };
+  if (f.kind === "script" && !m.reply) {
+    const behalf = f.onBehalfOf;
+    return behalf ? { id: behalf.id, ...(behalf.name ? { name: behalf.name } : {}) } : undefined;
+  }
+  return { id: f.id, ...(f.name ? { name: f.name } : {}) };
+}
+
 export function formatMessage(m: Message): string {
   // A presence notice is one line: no hop, no body, nothing to reply to.
   if (m.event) {
@@ -436,8 +483,11 @@ export function formatMessage(m: Message): string {
     return `${RELAY_PREFIX}relay ${who} ${verb} (${e.reason})${m.ts ? ` ${clock(m.ts)}` : ""}]`;
   }
   const stamp = m.short ? `, msg ${m.short}${m.ts ? ` ${clock(m.ts)}` : ""}` : "";
+  // No debt is written when no answer can reach anyone, so the flag follows the debt.
+  const answer = replyTo(m);
   const flags = [
     m.inReplyTo ? `reply to ${m.inReplyTo}` : "",
+    m.expectsReply && answer ? "reply expected" : "",
     m.supersedes?.length ? `replaces ${m.supersedes.join(" ")}` : "",
     m.cancels?.length ? `cancels ${m.cancels.join(" ")}` : "",
     m.notice ? "withheld" : "",
@@ -448,9 +498,7 @@ export function formatMessage(m: Message): string {
   if (m.from.kind === "script") {
     const who = m.from.name ? `"${m.from.name}"` : m.from.id;
     const behalf = m.from.onBehalfOf ? ` on behalf of ${m.from.onBehalfOf.kind} ${m.from.onBehalfOf.id}` : "";
-    // A script that asked a question keeps its own id, one acting for an agent answers to that agent.
-    const reply = m.reply || m.from.onBehalfOf ? back(m.reply ? m.from.id : (m.from.onBehalfOf?.id ?? m.from.id)) : "";
-    return `${RELAY_PREFIX}script ${who}${behalf}${stamp}${extra}]\n${body}${reply}`;
+    return `${RELAY_PREFIX}script ${who}${behalf}${stamp}${extra}]\n${body}${answer ? back(answer.id) : ""}`;
   }
   // A user post to two or more agents names the thread instead of the user.
   const thread = m.thread && m.thread.length > 1 ? m.thread : undefined;
@@ -528,6 +576,7 @@ export class Relay {
     fs.mkdirSync(path.join(this.stateDir, "channels"), { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.join(this.stateDir, "history", "dm"), { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.join(this.stateDir, "pending"), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(this.stateDir, "owed"), { recursive: true, mode: 0o700 });
     const legacyGroups = path.join(this.root, "groups");
     if (fs.existsSync(legacyGroups) && legacyGroups !== stateGroups) {
       try {
@@ -2311,6 +2360,8 @@ export class Relay {
       ts: m.ts,
       state: m.state ?? "queued",
       h: hashText(m.text),
+      ...(m.inReplyTo ? { inReplyTo: m.inReplyTo } : {}),
+      ...(m.expectsReply ? { expectsReply: true } : {}),
       len: Buffer.byteLength(m.text, "utf8"),
       ...(m.notice ? { notice: true as const, reason: m.notice.reason } : {}),
     };
@@ -2368,6 +2419,7 @@ export class Relay {
   delivered(m: Message): boolean {
     if (!this.claim(m)) return false;
     this.setState(m, "delivered");
+    this.owe(m);
     const from = m.from.onBehalfOf?.id ?? m.from.id;
     // A withheld notice is not a hop: refunding the pair there would undo the refusal it reports.
     if (!m.notice && (m.from.kind !== "script" || m.from.onBehalfOf)) {
@@ -2399,6 +2451,88 @@ export class Relay {
   drop(m: Message, state: "superseded" | "withheld"): void {
     fs.rmSync(this.p("inbox", m.to, `${m.id}.json`), { force: true });
     this.setState(m, state);
+  }
+
+  // ---- owed replies ----
+
+  protected owedFile(id: string, short: string): string {
+    return path.join(this.stateDir, "owed", id, `${short}.json`);
+  }
+
+  // A handed-over message that asked for an answer is a debt of its receiver; the user owes nothing.
+  // The debt is held by the session an answer would reach, so a shell's question outlives the shell.
+  protected owe(m: Message): void {
+    if (!m.expectsReply || !m.short || m.to === HUMAN_ID) return;
+    const from = replyTo(m);
+    if (!from) return;
+    const row: OwedRow = { id: m.id, short: m.short, from, ts: m.ts, preview: previewOf(m.text) };
+    this.write(this.owedFile(m.to, m.short), row);
+  }
+
+  // Oldest first. A row is dropped once its sender is gone: the registry's get() reaps a dead pid,
+  // so a reminder never nags for an answer the sender could no longer read. The user has no record
+  // to go stale, so their rows only age out.
+  owed(id: string): OwedRow[] {
+    const dir = path.join(this.stateDir, "owed", id);
+    let files: string[] = [];
+    try {
+      files = fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+    const cutoff = this.now().getTime() - this.historyDays * 86_400_000;
+    const out: OwedRow[] = [];
+    for (const f of files) {
+      if (!f.endsWith(".json")) continue;
+      const file = path.join(dir, f);
+      const row = this.readJson<OwedRow>(file);
+      if (!row || Date.parse(row.ts) < cutoff || (row.from.id !== HUMAN_ID && !this.get(row.from.id))) {
+        fs.rmSync(file, { force: true });
+        continue;
+      }
+      out.push(row);
+    }
+    this.rmdirIfEmpty(dir);
+    return out.sort((a, b) => a.ts.localeCompare(b.ts));
+  }
+
+  dismiss(id: string, ref: string): OwedRow {
+    const t = ref.trim().toLowerCase();
+    const hit = this.owed(id).find((r) => r.short === t || r.id === t);
+    if (!hit) throw new RelayError(`no owed reply matches "${ref}"`);
+    fs.rmSync(this.owedFile(id, hit.short), { force: true });
+    return hit;
+  }
+
+  // A reply naming the message settles the debt, but only for a copy that reached the sender: a withheld
+  // copy answered nothing. The user is no session, so their row needs a copy addressed to them or a channel line.
+  protected settle(id: string, ref: string, to: string[], channel?: string): void {
+    const t = ref.trim().toLowerCase();
+    const reached = new Set(to);
+    for (const r of this.owed(id)) {
+      const got = r.from.id === HUMAN_ID ? reached.has(HUMAN_ID) || Boolean(channel) : reached.has(r.from.id);
+      if ((r.short === t || r.id === t) && got) fs.rmSync(this.owedFile(id, r.short), { force: true });
+    }
+  }
+
+  // The receiver's side of the ledger: copies another session handed to this one, newest first.
+  received(id: string, limit = 10): ReceivedRow[] {
+    const all = this.rows();
+    const names = new Map<string, string>();
+    for (const s of this.sessions()) if (s.name) names.set(s.id, s.name);
+    const answered = new Set(all.filter((r) => r.from === id && r.row.inReplyTo).map((r) => r.row.inReplyTo!));
+    return all
+      .filter((r) => r.row.to === id && !r.row.notice && (r.row.state === "delivered" || r.row.state === "read"))
+      .map((r) => ({
+        id: r.row.id,
+        short: r.row.short,
+        from: r.from,
+        ...(names.get(r.from) ? { name: names.get(r.from)! } : {}),
+        ts: r.row.ts,
+        answered: answered.has(r.row.short),
+      }))
+      .sort((a, b) => b.ts.localeCompare(a.ts))
+      .slice(0, limit);
   }
 
   unread(id: string): Record<string, number> {
@@ -2464,6 +2598,8 @@ export class Relay {
       state: row.state,
       ...(row.stateAt ? { stateAt: row.stateAt } : {}),
       ...(row.reason ? { reason: row.reason } : {}),
+      ...(row.inReplyTo ? { inReplyTo: row.inReplyTo } : {}),
+      ...(row.expectsReply ? { expectsReply: true } : {}),
     });
     if (!ref?.trim()) {
       return rows
@@ -2517,6 +2653,8 @@ export class Relay {
     fs.rmSync(this.p("inbox", row.to, `${row.id}.json`), { force: true });
     // Losing this race to a delivery is fine: the guard keeps whichever happened first.
     this.advance(this.ledgerFile(fromId, row.id), "superseded");
+    // A victim that was handed over may still owe a reply; the cold copy takes its debt with it.
+    fs.rmSync(this.owedFile(row.to, row.short), { force: true });
     return row.short;
   }
 
@@ -2666,7 +2804,7 @@ export class Relay {
     // Refs are resolved before any copy is written, and a send that replaces something is never a duplicate.
     const victims = opts.supersedes?.length ? this.resolveRefs(me.id, opts.supersedes) : [];
     const revoked = opts.cancels?.length ? this.resolveRefs(me.id, opts.cancels) : [];
-    const carriesRefs = victims.length > 0 || revoked.length > 0;
+    const carriesRefs = victims.length > 0 || revoked.length > 0 || Boolean(opts.inReplyTo);
     const result: SendResult = { targets: [], msgs: [] };
     // A target that did not resolve (gone, unknown) is reported like a withheld one.
     const withheld: { to: string; reason: string }[] = [...failed];
@@ -2706,6 +2844,7 @@ export class Relay {
     }
 
     if (sent.length) this.recordSend(me, to, channel, capped, sent, gid);
+    if (sent.length && opts.inReplyTo) this.settle(me.id, opts.inReplyTo, sent.map((m) => m.to), channel);
     // Like markHuman: a person spoke, so every peer's unanswered run against the receivers is over.
     if (me.kind === "human") for (const m of sent) this.resetPairs(m.to);
 
@@ -2742,6 +2881,7 @@ export class Relay {
       text,
       ...(channel ? { channel } : {}),
       ...(head.inReplyTo ? { inReplyTo: head.inReplyTo } : {}),
+      ...(head.expectsReply ? { expectsReply: true } : {}),
       ...(head.supersedes?.length ? { supersedes: head.supersedes } : {}),
       ...(head.cancels?.length ? { cancels: head.cancels } : {}),
     };
@@ -2784,6 +2924,7 @@ export class Relay {
       ...(channel ? { channel } : {}),
       ...(thread?.length ? { thread } : {}),
       ...(opts.inReplyTo ? { inReplyTo: opts.inReplyTo } : {}),
+      ...(opts.expectsReply ? { expectsReply: true } : {}),
       ...(supersedes.length ? { supersedes } : {}),
       ...(cancels.length ? { cancels } : {}),
     };
@@ -2827,7 +2968,7 @@ export class Relay {
   sendScript(
     to: string,
     text: string,
-    opts?: { fromId?: string; name?: string; reply?: boolean; onBehalfOf?: string },
+    opts?: { fromId?: string; name?: string; reply?: boolean; onBehalfOf?: string; expectsReply?: boolean },
   ): Message {
     const all = this.sessions();
     const liveAgents = all.filter((s) => s.kind !== "script");
@@ -2864,6 +3005,7 @@ export class Relay {
       text: capText(text),
       state: "queued",
       ...(opts?.reply ? { reply: true } : {}),
+      ...(opts?.expectsReply ? { expectsReply: true } : {}),
     };
     this.writeLedger(msg.from.id, this.ledgerRow(msg));
     this.enqueue(msg);

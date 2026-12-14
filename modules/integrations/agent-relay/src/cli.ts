@@ -109,6 +109,7 @@ export function parseArgs(argv: string[]): {
   prompt?: string;
   timeout?: number;
   tail?: string;
+  expectsReply?: boolean;
   dashDash: string[];
   rest: string[];
 } {
@@ -126,6 +127,7 @@ export function parseArgs(argv: string[]): {
   let prompt: string | undefined;
   let timeout: number | undefined;
   let tail: string | undefined;
+  let expectsReply: boolean | undefined;
   const rest: string[] = [];
 
   for (let i = 0; i < beforeDash.length; i++) {
@@ -182,6 +184,8 @@ export function parseArgs(argv: string[]): {
       if (tail === undefined) throw new UsageError("--tail requires an argument");
     } else if (arg.startsWith("--tail=")) {
       tail = arg.slice(7);
+    } else if (arg === "--expects-reply") {
+      expectsReply = true;
     } else if (arg === "--help" || arg === "-h") {
       cmd = "help";
     } else if (arg.startsWith("-") && arg !== "-") {
@@ -191,7 +195,7 @@ export function parseArgs(argv: string[]): {
     }
   }
 
-  return { cmd, to, name, channel, group, agent, cwd, prompt, timeout, tail, dashDash, rest };
+  return { cmd, to, name, channel, group, agent, cwd, prompt, timeout, tail, expectsReply, dashDash, rest };
 }
 
 function printUsage(): void {
@@ -199,7 +203,7 @@ function printUsage(): void {
 
 Subcommands:
   id   [--to <target>]
-  send [--to <target>] [--name <name>] [TEXT...]
+  send [--to <target>] [--name <name>] [--expects-reply] [TEXT...]
   ask  [--to <target>] [--name <name>] [--timeout <sec>] [TEXT...]
   run  [--to <target>] [--name <name>] [--tail <lines>] -- CMD [ARGS...]
   channel list|create|join|leave [name] [--group <group>]
@@ -342,7 +346,7 @@ export async function runCli(argv: string[], env = process.env, relay = new Rela
       const text = parsed.rest.length === 0 || (parsed.rest.length === 1 && parsed.rest[0] === "-")
         ? fs.readFileSync(0, "utf8")
         : parsed.rest.join(" ");
-      relay.sendScript(targetId, text, { name, onBehalfOf: scriptParent(relay)?.id });
+      relay.sendScript(targetId, text, { name, onBehalfOf: scriptParent(relay)?.id, expectsReply: parsed.expectsReply });
       process.stdout.write(`${targetId}\n`);
       return 0;
     }
@@ -380,7 +384,7 @@ export async function runCli(argv: string[], env = process.env, relay = new Rela
         process.exit(143);
       });
 
-      relay.sendScript(targetId, text, { fromId: scriptRec.id, name, reply: true, onBehalfOf: behalf });
+      relay.sendScript(targetId, text, { fromId: scriptRec.id, name, reply: true, onBehalfOf: behalf, expectsReply: true });
 
       return await new Promise<number>((resolve) => {
         let timer: NodeJS.Timeout | undefined;

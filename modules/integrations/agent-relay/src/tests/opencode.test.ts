@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Relay } from "../core.ts";
 import { createPlugin } from "../opencode/index.ts";
 import { tmpRelay } from "./helpers.ts";
+import { owedReminder } from "../tools.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
@@ -427,4 +428,62 @@ test("opencode migration migrates legacy private pins into core store", async (t
   await fake.triggerHook("context", { sessionID: "s-legacy-1", system: [] });
   const rec = relay.sessions().find((s) => s.scope === "s-legacy-1")!;
   assert.equal(rec.id, "c001a");
+});
+
+// A delivered message that expects a reply is what the owed ledger holds.
+function owe(relay: Relay, from: string, to: string, text: string): string {
+  const sent = relay.send(from, to, text, 10, { expectsReply: true }).msgs[0];
+  relay.delivered(relay.pending(to)[0]);
+  return sent.short;
+}
+
+test("context injects the owed reminder into the system prompt", async (t) => {
+  const { relay } = tmpRelay(new Set([process.pid, 200]));
+  const fake = fakeOpencode([{ id: "s-root-1", parentID: undefined }]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  if (typeof cleanup === "function") t.after(() => cleanup());
+
+  await fake.triggerHook("context", { sessionID: "s-root-1", system: [] });
+  const me = relay.sessions().find((s) => s.scope === "s-root-1")!;
+  const peer = relay.register({ kind: "claude", pid: 200, cwd: "/b", id: "bbbb2" });
+  relay.link(me.id, peer.id);
+
+  const clean: any[] = [];
+  await fake.triggerHook("context", { sessionID: "s-root-1", system: clean });
+  assert.equal(clean.length, 1, "only the relay ID part when nothing is owed");
+
+  const short = owe(relay, peer.id, me.id, "please answer");
+  const sys: any[] = [];
+  await fake.triggerHook("context", { sessionID: "s-root-1", system: sys });
+  const part = sys.find((p) => p?.text === owedReminder(relay, me.id));
+  assert.ok(part, "the owed reminder is a system part");
+  assert.match(part.text, new RegExp(short));
+});
+
+test("session idle nudges once per owed id", async (t) => {
+  const { relay } = tmpRelay(new Set([process.pid, 200]));
+  const fake = fakeOpencode([{ id: "s-root-1", parentID: undefined }]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  if (typeof cleanup === "function") t.after(() => cleanup());
+
+  await fake.triggerHook("context", { sessionID: "s-root-1", system: [] });
+  const me = relay.sessions().find((s) => s.scope === "s-root-1")!;
+  const peer = relay.register({ kind: "claude", pid: 200, cwd: "/b", id: "bbbb2" });
+  relay.link(me.id, peer.id);
+
+  await fake.triggerHook("experimental.idle", { sessionID: "s-root-1" });
+  assert.equal(fake.syntheticCalls.length, 0);
+
+  const short = owe(relay, peer.id, me.id, "please answer");
+  await fake.triggerHook("experimental.idle", { sessionID: "s-root-1" });
+  const reminder = owedReminder(relay, me.id)!;
+  const nudges = fake.syntheticCalls.filter((c) => c.text === reminder);
+  assert.equal(nudges.length, 1);
+  assert.equal(nudges[0].delivery, "steer");
+  assert.match(nudges[0].text, new RegExp(short));
+
+  await fake.triggerHook("experimental.idle", { sessionID: "s-root-1" });
+  assert.equal(fake.syntheticCalls.filter((c) => c.text === reminder).length, 1, "one nudge per owed id");
 });

@@ -17,6 +17,7 @@ You lead this conversation. Other agent sessions, linked over agent-relay, do th
 ## Briefing an agent
 
 - One step per message, named by track and number (for example `A3`, `B1`). Keep numbering across the session.
+- Set `expects_reply` on every brief and on any question you ask; a worker's plain FYI stays info.
 - Each brief states: the goal of the step, what is already ruled out, the files and lines to start from, the exact deliverables (file:line, diffs, command output, numbers, screenshot paths), the budget (how many runs or builds), and the cleanup the agent owes.
 - agent-relay-worker holds the default hard rules (git read-only, no commits, own PIDs only, own temp files, ask before large or foreign deletes) and the report format. In each agent's first brief, add only the project's rules and anything that overrides those defaults.
 - For a review or verification step, say so in the brief; the worker skill then keeps the agent read-only and adversarial.
@@ -38,6 +39,8 @@ You lead this conversation. Other agent sessions, linked over agent-relay, do th
 - Each message has a short id (`msg ab12` in the header) and a hop count for that sender→receiver pair. The count resets when the receiver takes delivery, so it measures your backlog to one session, not the whole conversation; the limit is `hopLimit` in `~/.config/agent-relay/config.json` (default 10). When a send is withheld, `relay_send` fails or reports `withheld to <id>: <reason>` and the receiver gets a notice in place of the text: wait for its reply or ask the user, and check `relay_status` instead of resending.
 - The user can post from the web UI. That message comes from `human`, not a peer, and you answer with `to="human"`.
 - `relay_peers` lists every group you are in with its name, each one's channels and peers that recently left, with the reason; `relay_channel list` lists the channels of your only group (add `group` when you are in several). A `[relay from relay ...]` line says a peer joined or left: nothing to answer. A session may be in several groups at once; `relay_group list` shows them all.
+- `relay_send` with `expects_reply` puts the message in the receiver's `owed replies` block until it replies naming it or dismisses it. Briefs and questions carry it.
+- `relay_status` lists four blocks: `owed replies`, `unread` (queued, not yet handed over), `read recently` and `sent`. The `owed replies` block is what you still owe your peers and the user: clear it before you go idle, and use `dismiss=<short>` only for one you will not answer.
 - Scripts can report into your inbox with `icedos ai relay send`, `run` or `ask` (see the agent-relay-scripts skill). Tell agents to wrap long builds in `icedos ai relay run --to <your id> -- <cmd>` so the result comes back without polling.
 
 ## Ending the session (when the user asks to wrap up)

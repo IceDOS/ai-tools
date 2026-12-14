@@ -22,13 +22,14 @@ export const INSTRUCTIONS =
   "Once you know your role in a group, call relay_rename with it (\"Planner\", \"Graphics\"). " +
   "relay_send returns a short message id; relay_status tells you whether a peer's agent actually received it. " +
   "Pass supersedes when a message replaces your own earlier one, cancels when it revokes it, and in_reply_to when answering one; check relay_status instead of resending. " +
+  "Pass expects_reply when you need an answer: the receiver owes a reply and it stays listed until answered or dismissed. " +
   "If a send is withheld, ask the user before retrying.";
 
 export const TOOLS: ToolDef[] = [
   {
     name: "relay_send",
     description:
-      "Send a message to a linked agent session, or to several at once. `to` is a relay ID, an ID prefix, a session name, a comma-separated list of those (plus \"human\"), \"#channel\" or \"#channel@group\", or \"human\" for the user.",
+      "Send a message to a linked agent session, or to several at once. `to` is a relay ID, an ID prefix, a session name, a comma-separated list of those (plus \"human\"), \"#channel\" or \"#channel@group\", or \"human\" for the user. Set expects_reply when you need an answer.",
     inputSchema: {
       type: "object",
       properties: {
@@ -37,6 +38,7 @@ export const TOOLS: ToolDef[] = [
         in_reply_to: { type: "string", description: "Short id of the message you are answering" },
         supersedes: { type: "string", description: "Short ids of your own queued messages this one replaces (space or comma separated)" },
         cancels: { type: "string", description: "Short ids of your own queued messages to cancel (space or comma separated)" },
+        expects_reply: { type: "boolean", description: "Ask the receiver to answer: marks the message as owing a reply" },
       },
       required: ["to", "text"],
     },
@@ -89,10 +91,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "relay_status",
-    description: "Delivery status of messages you sent: the last 10 by default, or the one matching `id` (short id or message id).",
+    description:
+      "Reply status: replies you owe, unread messages, recent reads and the messages you sent (last 10 each). `id` narrows to one message; `dismiss` clears one owed reply.",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string", description: "Short id or message id; omit to list your last 10 sent messages" } },
+      properties: {
+        id: { type: "string", description: "Short id or message id of one sent message" },
+        dismiss: { type: "string", description: "Short id of an owed reply to clear without answering it" },
+      },
       required: [],
     },
   },
@@ -126,7 +132,43 @@ function refs(v: unknown): string[] {
 const hms = (ts: string): string => new Date(ts).toISOString().slice(11, 19);
 
 function statusLine(r: StatusRow): string {
-  return `msg ${r.short} to ${r.to} ${hms(r.ts)} ${r.state}${r.reason ? ` (${r.reason})` : ""}`;
+  const refs = `${r.inReplyTo ? `, reply to ${r.inReplyTo}` : ""}${r.expectsReply ? ", expects reply" : ""}`;
+  return `msg ${r.short} to ${r.to} ${hms(r.ts)} ${r.state}${r.reason ? ` (${r.reason})` : ""}${refs}`;
+}
+
+const who = (id: string, name?: string): string => name ?? id;
+
+// The no-arg relay_status: what still needs an answer, what arrived, and what I sent.
+export function statusText(relay: Relay, selfId: string): string {
+  const owed = relay.owed(selfId);
+  const unread = relay.pending(selfId);
+  const recent = relay.received(selfId);
+  const sent = relay.status(selfId);
+  if (!owed.length && !unread.length && !recent.length && !sent.length) return "no messages sent yet";
+  const lines: string[] = [];
+  const block = (title: string, rows: string[]): void => {
+    lines.push(title, ...(rows.length ? rows : ["- none"]));
+  };
+  block("owed replies", owed.map((r) => `- msg ${r.short} from ${who(r.from.id, r.from.name)} ${hms(r.ts)}: ${r.preview}`));
+  block("unread", unread.map((m) => `- msg ${m.short} from ${who(m.from.id, m.from.name)} ${hms(m.ts)}`));
+  block("read recently", recent.map((r) => `- msg ${r.short} from ${who(r.from, r.name)} ${hms(r.ts)} ${r.answered ? "answered" : "not answered"}`));
+  block("sent", sent.map((r) => `- ${statusLine(r)}`));
+  return lines.join("\n");
+}
+
+// Every client injects this exact text: an owed answer must survive a fresh or compacted context.
+export function owedReminder(relay: Relay, selfId: string): string | undefined {
+  const owed = relay.owed(selfId);
+  if (!owed.length) return undefined;
+  const n = owed.length;
+  return [
+    "<system-reminder>",
+    `${n} relay message${n === 1 ? "" : "s"} owe${n === 1 ? "s" : ""} you a reply:`,
+    ...owed.map((r) => `msg ${r.short} from ${who(r.from.id, r.from.name)} ${hms(r.ts)}: ${r.preview}`),
+    "Answer each with relay_send in_reply_to=<short>, or relay_status dismiss=<short> if no reply makes sense.",
+    "If relay withholds your reply, wait for the peer to clear the limit; do not resend.",
+    "</system-reminder>",
+  ].join("\n");
 }
 
 // "g1f9 \"team\"": the label every group line and error message uses.
@@ -207,6 +249,7 @@ export function runTool(relay: Relay, selfId: string, hopLimit: number, name: st
         inReplyTo: typeof args.in_reply_to === "string" && args.in_reply_to.trim() ? args.in_reply_to.trim() : undefined,
         supersedes: refs(args.supersedes),
         cancels: refs(args.cancels),
+        expectsReply: args.expects_reply === true,
       });
       const lines = r.msgs.map((m) => `sent to ${m.to} as ${m.short}`);
       if (r.deduped) lines.push(`already sent to ${r.deduped.to} as ${r.deduped.short} (duplicate suppressed)`);
@@ -262,8 +305,14 @@ export function runTool(relay: Relay, selfId: string, hopLimit: number, name: st
       throw new RelayError(`unknown group action ${action}: use create, join, leave, rename, add or list`);
     }
     case "relay_status": {
-      const rows = relay.status(selfId, typeof args.id === "string" && args.id.trim() ? args.id.trim() : undefined);
-      return rows.length ? rows.map(statusLine).join("\n") : "no messages sent yet";
+      const dismiss = opt(args.dismiss);
+      if (dismiss) {
+        const r = relay.dismiss(selfId, dismiss);
+        return `dismissed msg ${r.short} from ${who(r.from.id, r.from.name)}\n${statusText(relay, selfId)}`;
+      }
+      const id = opt(args.id);
+      if (id) return relay.status(selfId, id).map(statusLine).join("\n");
+      return statusText(relay, selfId);
     }
     case "relay_rename":
       return `you are now ${describe(relay.rename(selfId, str(args.name, "name")))}`;

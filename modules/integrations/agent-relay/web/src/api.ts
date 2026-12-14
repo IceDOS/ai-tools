@@ -106,6 +106,8 @@ export interface MessageItem {
   text: string;
   targets?: string[];
   inReplyTo?: string;
+  // The sender asked for an answer; a human post with this becomes a debt for its receivers.
+  expectsReply?: boolean;
   state?: string;
   // Per recipient, from the sender's ledger; missing once the ledger forgets the message.
   receipts?: { id: string; state: "queued" | "delivered" | "read" | "superseded" | "withheld"; at?: string }[];

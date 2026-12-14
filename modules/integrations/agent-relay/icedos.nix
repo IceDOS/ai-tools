@@ -200,6 +200,16 @@
                       ];
                     }
                   ];
+                  settings.hooks.Stop = [
+                    {
+                      hooks = [
+                        {
+                          type = "command";
+                          command = "${pkg}/bin/agent-relay-hook claude-stop";
+                        }
+                      ];
+                    }
+                  ];
                 };
 
                 xdg.configFile."gemini/hooks.json" = mkIf (has "antigravity") {

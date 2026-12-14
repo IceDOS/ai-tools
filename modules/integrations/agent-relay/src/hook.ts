@@ -1,5 +1,7 @@
 import { RELAY_PREFIX, Relay, ancestors, formatMessage, pidAlive, type Message } from "./core.ts";
 import { agentCwd, agentPid } from "./mcp-server.ts";
+import { nudgeDue } from "./owed.ts";
+import { owedReminder } from "./tools.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 
@@ -46,7 +48,17 @@ export function runHook(
       }
       const isRelay = text.includes(RELAY_PREFIX) || /<channel\b/i.test(text);
       if (!isRelay) relay.markHuman(rec!.id);
-      return note;
+      // UserPromptSubmit adds plain stdout to Claude's context, so the owed list rides along here.
+      const owed = owedReminder(relay, rec!.id);
+      return note + (owed ? `${owed}\n` : "");
+    }
+    case "claude-stop": {
+      if (!rec) return "";
+      const due = nudgeDue(relay, rec.id, (rec.agent?.nudged as string[] | undefined) ?? []);
+      if (!due) return "";
+      relay.updateAgent(rec.id, { nudged: due.ids });
+      // Claude Code blocks a stop with this shape and hands the reason back to the model.
+      return JSON.stringify({ decision: "block", reason: due.text });
     }
     case "agy-session-start": {
       let conversationId: string | undefined;
@@ -106,9 +118,13 @@ export function runHook(
         agent.lastInput = text;
       }
       relay.updateAgent(rec.id, agent);
-      if (!batch.length) return "{}";
+      const owed = owedReminder(relay, rec!.id);
+      if (!batch.length) {
+        return owed ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: owed } }] }) : "{}";
+      }
       // agy 1.5.6 drops the whole hook result if systemMessage carries any metadata.
-      return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: `${CONTINUE_HINT}\n\n${batch.map(formatMessage).join("\n\n")}` } }] });
+      const injected = [owed, `${CONTINUE_HINT}\n\n${batch.map(formatMessage).join("\n\n")}`].filter(Boolean).join("\n\n");
+      return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: injected } }] });
     }
     case "agy-stop": {
       if (!rec) return "{}";
@@ -117,8 +133,11 @@ export function runHook(
       const batch = relay.pending(rec.id);
       const agent: Record<string, unknown> = { busy: false, busyAt: Date.now(), pendingIds: [], awaitingRead: [] };
       if (!batch.length) {
+        const due = nudgeDue(relay, rec.id, (rec.agent?.nudged as string[] | undefined) ?? []);
+        if (due) agent.nudged = due.ids;
         relay.updateAgent(rec.id, agent);
-        return "{}";
+        // agy's Stop honours decision continue, the shape the batch path below already uses.
+        return due ? JSON.stringify({ decision: "continue", reason: due.text }) : "{}";
       }
       // A live watcher pastes the batch as a fresh prompt once agy is back at its prompt.
       const watcher = rec.agent?.watcher;

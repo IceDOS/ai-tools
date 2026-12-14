@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import ext from "../pi-extension.ts";
 import { tmpRelay } from "./helpers.ts";
+import { owedReminder } from "../tools.ts";
 
 function fakePi() {
   const handlers: Record<string, Function[]> = {};
@@ -24,7 +25,9 @@ function fakePi() {
     ui: { notify: () => {}, setStatus: (k: string, v?: string) => (statuses[k] = v) },
   };
   const fire = async (e: string, ev: any = {}) => {
-    for (const h of handlers[e] ?? []) await h(ev, ctx);
+    let out: any;
+    for (const h of handlers[e] ?? []) out = await h(ev, ctx);
+    return out;
   };
   return { pi, ctx, tools, commands, sent, statuses, state, fire };
 }
@@ -440,4 +443,71 @@ test("session_start registers with session id from sessionManager", async () => 
   assert.equal(me.session, "pi-session-abc");
   assert.equal(relay.readPin("pi", "pi-session-abc"), me.id);
   await f.fire("session_shutdown");
+});
+
+// A delivered message that expects a reply is what the owed ledger holds.
+function owe(relay: any, from: string, to: string, text: string): string {
+  const sent = relay.send(from, to, text, 10, { expectsReply: true }).msgs[0];
+  relay.delivered(relay.pending(to)[0]);
+  return sent.short;
+}
+
+test("before_provider_request appends the owed reminder to the last turn", async () => {
+  const t = await setup();
+  const short = owe(t.relay, t.peer.id, t.me.id, "status please");
+  const payload = { messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] };
+  const out: any = await t.fire("before_provider_request", { payload });
+  assert.equal(out.messages.length, 1);
+  assert.equal(out.messages[0].content[0].text, "hi");
+  assert.equal(out.messages[0].content.at(-1).text, owedReminder(t.relay, t.me.id));
+  assert.match(out.messages[0].content.at(-1).text, new RegExp(short));
+  await t.fire("session_shutdown");
+});
+
+test("before_provider_request leaves the payload alone when nothing is owed", async () => {
+  const t = await setup();
+  const payload = { messages: [{ role: "user", content: "hi" }] };
+  assert.equal(await t.fire("before_provider_request", { payload }), undefined);
+  await t.fire("session_shutdown");
+});
+
+test("a settle nudges once per owed id", async () => {
+  const t = await setup();
+  const first = owe(t.relay, t.peer.id, t.me.id, "brief one");
+  await drain(t);
+  assert.equal(t.sent.length, 1);
+  assert.equal(t.sent[0].m.content, owedReminder(t.relay, t.me.id));
+  assert.match(t.sent[0].m.content, new RegExp(first));
+  assert.equal(t.sent[0].o.triggerTurn, true);
+
+  await drain(t);
+  assert.equal(t.sent.length, 1, "the same owed id must not nudge twice");
+
+  // Answering settles the debt; a new one may nudge again.
+  t.relay.send(t.me.id, t.peer.id, "done", 10, { inReplyTo: first });
+  owe(t.relay, t.peer.id, t.me.id, "brief two");
+  await drain(t);
+  assert.equal(t.sent.length, 2);
+  assert.match(t.sent[1].m.content, /brief two/);
+  await t.fire("session_shutdown");
+});
+
+test("a nudge turn is not injected a second time", async () => {
+  const t = await setup();
+  owe(t.relay, t.peer.id, t.me.id, "brief");
+  await drain(t);
+  assert.equal(t.sent.length, 1);
+  const nudge = t.sent[0].m.content as string;
+  assert.equal(nudge, owedReminder(t.relay, t.me.id));
+
+  // The nudge run's own message is the last turn: string content and text-part content both count.
+  for (const content of [nudge, [{ type: "text", text: nudge }]]) {
+    const payload = { messages: [{ role: "user", content }] };
+    assert.equal(await t.fire("before_provider_request", { payload }), undefined);
+  }
+  // A turn that does not carry it still gets the reminder.
+  const next = { messages: [{ role: "user", content: "go on" }] };
+  const out: any = await t.fire("before_provider_request", { payload: next });
+  assert.equal(out.messages.at(-1).content, owedReminder(t.relay, t.me.id));
+  await t.fire("session_shutdown");
 });

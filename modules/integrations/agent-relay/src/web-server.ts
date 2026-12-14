@@ -290,6 +290,7 @@ export function normalizeHistory(line: unknown): HistoryItem | undefined {
     text: line.text,
     ...(Array.isArray(line.targets) ? { targets: line.targets.map(String) } : {}),
     ...(typeof line.inReplyTo === "string" ? { inReplyTo: line.inReplyTo } : {}),
+    ...(line.expectsReply === true ? { expectsReply: true } : {}),
     ...(typeof line.state === "string" ? { state: line.state } : {}),
   };
 }
@@ -451,10 +452,10 @@ export class WebServer {
   }
 
   // The web UI speaks as core's virtual "human" sender: no session, no group membership.
-  send(gid: string, to: string, text: string) {
+  send(gid: string, to: string, text: string, expectsReply = false) {
     const target = to.trim();
     if (!target) throw new HttpError(400, "to is required");
-    return this.relay.sendHuman(gid, target, text);
+    return this.relay.sendHuman(gid, target, text, expectsReply ? { expectsReply: true } : {});
   }
 
   // ---- moderation ----
@@ -725,7 +726,7 @@ export class WebServer {
     const text = typeof body.text === "string" ? body.text : "";
     if (!group) throw new HttpError(400, "group is required");
     if (!text.trim()) throw new HttpError(400, "text is required");
-    const result = this.send(group, to, text);
+    const result = this.send(group, to, text, body.expectsReply === true);
     return { ok: true, ...result };
   }
 

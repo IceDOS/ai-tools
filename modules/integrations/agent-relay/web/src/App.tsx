@@ -294,12 +294,12 @@ export default function App() {
   );
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, expectsReply = false) => {
       if (!view || !data) return;
       const to = view.kind === "channel" ? (view.name === "all" ? "all" : `#${view.name}`) : view.ids.join(",");
       setNotice(null);
       try {
-        const res = await post<SendResponse>("/api/send", { group: view.gid, to, text });
+        const res = await post<SendResponse>("/api/send", { group: view.gid, to, text, expectsReply });
         const first = res.msgs[0];
         setSent((prev) => [
           ...prev,
@@ -311,6 +311,7 @@ export default function App() {
             from: { id: data.server.humanId, kind: "human", name: "you" },
             to,
             text,
+            expectsReply,
           },
         ]);
         if (!res.msgs.length && !res.deduped) {

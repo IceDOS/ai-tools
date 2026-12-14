@@ -284,7 +284,19 @@ test("send inside an agent speaks on its behalf and shares its budget", { timeou
     const [m] = relay.pending(peer.id);
     assert.deepEqual(m.from.onBehalfOf, { id: me.id, kind: "pi" });
     assert.equal(m.hop, 1);
+    assert.equal(m.expectsReply, undefined);
     assert.match(formatMessage(m), /^\[relay from script "make" on behalf of pi aaaa1, msg /);
+    const asked = runCliCmd(["send", "--to", "bbbb2", "--name", "make", "--expects-reply", "build done"], {
+      AGENT_RELAY_ROOT: root,
+      AGENT_RELAY_STATE: stateDir,
+    });
+    assert.equal(asked.code, 0);
+    const [held] = relay.pending(peer.id).slice(1);
+    assert.equal(held.expectsReply, true);
+    assert.match(formatMessage(held), /, reply expected\]/);
+    // The shell has exited, so the debt holds only because it names the agent an answer reaches.
+    relay.delivered(held);
+    assert.deepEqual(relay.owed(peer.id).map((r) => r.from.id), [me.id]);
   } finally {
     p.kill();
   }
@@ -321,6 +333,7 @@ test("ask inside an agent speaks on its behalf but keeps its own reply id", { ti
     assert.ok(q, "the question is queued");
     assert.equal(q.from.id, scriptId);
     assert.deepEqual(q.from.onBehalfOf, { id: me.id, kind: "pi" });
+    assert.equal(q.expectsReply, true);
     assert.match(formatMessage(q), new RegExp(`\\(reply with relay_send to="${scriptId}" in_reply_to="${q.short}"\\)$`));
 
     relay.send(peer.id, scriptId, "yes", 10);

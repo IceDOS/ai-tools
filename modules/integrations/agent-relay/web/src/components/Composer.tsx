@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Button, Chip, CloseButton, Kbd, Separator, Spinner, Text, TextArea, TextField } from "@heroui/react";
+import { Button, Checkbox, Chip, CloseButton, Kbd, Separator, Spinner, Text, TextArea, TextField } from "@heroui/react";
 import { api } from "../api";
 import { attachLine } from "../lib";
 
@@ -27,13 +27,15 @@ export default function Composer({
 }: {
   placeholder: string;
   disabled: boolean;
-  onSend: (text: string) => Promise<void>;
+  onSend: (text: string, expectsReply: boolean) => Promise<void>;
 }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Upload[]>([]);
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // Off after every send: a debt is asked for per message, never by accident twice.
+  const [expectsReply, setExpectsReply] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
 
   const attach = async (list: Iterable<File>) => {
@@ -58,9 +60,10 @@ export default function Composer({
     const body = [text.trim(), ...files.map((f) => attachLine(f.image ? "image" : "file", f.path))].filter(Boolean).join("\n");
     setSending(true);
     try {
-      await onSend(body);
+      await onSend(body, expectsReply);
       setText("");
       setFiles([]);
+      setExpectsReply(false);
     } finally {
       setSending(false);
     }
@@ -132,9 +135,22 @@ export default function Composer({
               }}
             />
           </TextField>
-          <Button variant="primary" onPress={() => void submit()} isDisabled={!ready}>
-            {sending ? <Spinner size="sm" aria-label="Sending" /> : "Send"}
-          </Button>
+          <div className="flex flex-col items-center gap-1">
+            <Button variant="primary" onPress={() => void submit()} isDisabled={!ready}>
+              {sending ? <Spinner size="sm" aria-label="Sending" /> : "Send"}
+            </Button>
+            <Checkbox
+              isSelected={expectsReply}
+              onChange={setExpectsReply}
+              isDisabled={disabled}
+              aria-label="Ask the receivers for a reply"
+            >
+              <Checkbox.Control>
+                <Checkbox.Indicator />
+              </Checkbox.Control>
+              <Checkbox.Content>Reply</Checkbox.Content>
+            </Checkbox>
+          </div>
           <div className="col-span-2 col-start-2 mt-1 flex min-w-0 items-center gap-1.5">
             {error ? (
               <Text size="xs" variant="danger">

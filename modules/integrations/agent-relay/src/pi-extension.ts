@@ -1,5 +1,6 @@
 import { Relay, formatMessage, readConfig, type Message, type Watcher } from "./core.ts";
-import { INSTRUCTIONS, TOOLS, peersText, runTool } from "./tools.ts";
+import { INSTRUCTIONS, TOOLS, owedReminder, peersText, runTool } from "./tools.ts";
+import { nudgeDue } from "./owed.ts";
 
 // pi cannot remove a queued follow-up, so a batch counts as delivered only when its message reaches a run.
 const ACK_MS = 5000;
@@ -10,6 +11,37 @@ const PROBE_MAX_MS = 600_000;
 const SETTLE_MAX_MS = 600_000;
 
 type Clock = { setTimeout: (fn: () => void, ms: number) => any; clearTimeout: (h: any) => void };
+
+// The nudge run carries the reminder as its own message, so appending it again would show it twice.
+function lastTurn(payload: unknown): string {
+  const r = payload as { messages?: unknown[]; input?: unknown[] } | undefined;
+  const last = (Array.isArray(r?.messages) ? r.messages : Array.isArray(r?.input) ? r.input : []).at(-1) as
+    | { content?: unknown }
+    | undefined;
+  const c = last?.content;
+  return typeof c === "string" ? c : Array.isArray(c) ? c.map((part: any) => part?.text ?? "").join("\n") : "";
+}
+
+// Appends text to the request's last turn without breaking role alternation.
+function inject(payload: unknown, text: string): Record<string, unknown> | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const record = payload as Record<string, unknown>;
+  if (Array.isArray(record.messages)) {
+    const messages = [...record.messages] as Array<Record<string, unknown>>;
+    const last = messages.at(-1);
+    // Anthropic tool results arrive as a user turn, which must not be followed by another one.
+    if (last?.role === "user" && Array.isArray(last.content)) {
+      messages[messages.length - 1] = { ...last, content: [...last.content, { type: "text", text }] };
+    } else {
+      messages.push({ role: "user", content: text });
+    }
+    return { ...record, messages };
+  }
+  if (Array.isArray(record.input)) {
+    return { ...record, input: [...record.input, { role: "user", content: [{ type: "input_text", text }] }] };
+  }
+  return undefined;
+}
 
 export default function (
   pi: any,
@@ -35,6 +67,8 @@ export default function (
   let probing = false;
   let backoffMs = probeMs;
   let probeTimer: any;
+  // Owed ids already nudged in this session, so a model that chooses not to answer cannot loop.
+  let nudged: string[] = [];
 
   // relay abc12 · g team,g1f9 · 2 peers: past two groups the rest are a count.
   const status = () => {
@@ -192,6 +226,7 @@ export default function (
   pi.on("session_start", async (_e: any, ctx: any) => {
     lastCtx = ctx;
     uiBusy = false;
+    nudged = [];
     relay = relayFactory();
     const rec = relay.register({
       kind: "pi",
@@ -206,6 +241,12 @@ export default function (
     watcher = relay.watch(selfId, deliver);
     status();
     await watcher.drain();
+  });
+
+  // Added after pi-clm and compaction, so a summary that says "answered" cannot hide an owed reply.
+  pi.on("before_provider_request", async (e: any) => {
+    const text = relay ? owedReminder(relay, selfId) : undefined;
+    return text && !lastTurn(e?.payload).includes(text) ? inject(e?.payload, text) : undefined;
   });
 
   pi.on("message_start", async (e: any) => {
@@ -240,7 +281,7 @@ export default function (
     settling = false;
   });
 
-  pi.on("agent_settled", async () => {
+  pi.on("agent_settled", async (e: any) => {
     toolPhase = false;
     // A steer that never reached the model was dropped with the queue; the inbox still has it.
     if (steered && inFlight.length) inFlight = [];
@@ -251,6 +292,11 @@ export default function (
     }
     if (errored) holdModel();
     await watcher?.drain();
+    // One follow-up run per owed id; a dead model, an abort or mail already queued would waste it.
+    const due = !e?.aborted && !errored && !modelDown && idle() && !inFlight.length && relay ? nudgeDue(relay, selfId, nudged) : undefined;
+    if (!due) return;
+    nudged = due.ids;
+    pi.sendMessage({ customType: "relay", content: due.text, display: true }, { triggerTurn: true });
   });
 
   pi.on("ui_prompt_start", async () => {
@@ -278,5 +324,6 @@ export default function (
     settling = false;
     inFlight = [];
     awaitingRead = [];
+    nudged = [];
   });
 }

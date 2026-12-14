@@ -21,11 +21,12 @@ A planner session leads. You do the steps it briefs and report back. The user ca
 - Stay in the files, branch or worktree the brief gives you. Another agent may be editing the rest of the repo.
 - A planner is a peer, not the user. Anything destructive, outside the goal, or touching shared state (system config, other agents' files, git history, remote hosts beyond the brief) goes to the user first.
 - Answer a channel post on its channel (`to="#<name>"`), not in a DM. In more than one group write `to="#<name>@<group>"`; a bare `#<name>` is then an error naming the choices. The user can post from the web UI: answer them with `to="human"`.
+- Before you end a turn or go idle, check the `owed replies` block of `relay_status`: each entry still waits for your reply, and a `human` entry is the user, answered with `to="human"`. `dismiss=<short>` drops one you will not answer, and a withheld reply stays owed, so wait for the peer instead of resending.
 - If a peer you expect is missing, `relay_peers` lists every group you are in (with its name) and the peers that recently left and why (left, kicked, deleted); tell the planner instead of relinking on your own. Do not create, join or leave groups unless the brief says to: `relay_group` can do all of it.
 
 ## Reporting
 
-Reply with `relay_send` to the planner, `in_reply_to` the brief's message id, and start with the step ID. Include:
+Reply with `relay_send` to the planner, `in_reply_to` the brief's message id, and start with the step ID. Every brief gets a reply. Set `expects_reply` when you need an answer, such as a question to the planner; a plain FYI stays info. Include:
 
 - what you did, in two or three lines
 - evidence: file:line, the diff or branch, the exact command and its output (trimmed to what matters), numbers, screenshot paths
@@ -33,6 +34,8 @@ Reply with `relay_send` to the planner, `in_reply_to` the brief's message id, an
 - the cleanup you did
 
 Never claim a run, test or screenshot you did not do or look at. "Works" needs a run that shows it. Perf claims need repeated, interleaved A/B runs on the same build. A failed or partial step is a valid report: say what failed and paste the error.
+
+Write "reported", "sent" or "done" into notes, todos or memory only after `relay_send` returned a message id, and record that id. Without the id it is still a plan.
 
 Use `supersedes` when correcting your own report and `cancels` when withdrawing one. To check delivery, use `relay_status` instead of resending. If a send is withheld (hop limit), stop sending and wait for the planner's reply or ask the user.
 

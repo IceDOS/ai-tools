@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Card, EmptyState, Link, Text } from "@heroui/react";
+import { Button, Card, Chip, EmptyState, Link, Text } from "@heroui/react";
 import type { Item } from "../api";
 import { clock, splitAttachments } from "../lib";
 import { Pin } from "./Pin";
@@ -43,6 +43,11 @@ function Bubble({
             <Text size="xs" variant="muted" className="font-mono">
               {item.short}
             </Text>
+          )}
+          {item.expectsReply && (
+            <Chip size="sm" variant="secondary">
+              reply expected
+            </Chip>
           )}
         </div>
         <Card

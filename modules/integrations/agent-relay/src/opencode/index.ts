@@ -1,4 +1,6 @@
 import { CONTINUE_HINT } from "../hook.ts";
+import { nudgeDue } from "../owed.ts";
+import { owedReminder } from "../tools.ts";
 import { ID_RE, RELAY_PREFIX, Relay, formatMessage, writeAtomic, type Message, type SessionRecord, type Watcher } from "../core.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
@@ -16,6 +18,7 @@ interface RootEntry {
   watcher: Watcher;
   awaitingRead: Message[];
   inFlight: Message[];
+  nudged: string[];
 }
 
 export function createPlugin(
@@ -167,6 +170,7 @@ export function createPlugin(
           watcher: undefined as any,
           awaitingRead: [],
           inFlight: [],
+          nudged: [],
         };
         entry.watcher = relay.watch(rec.id, (m) => deliverForRoot(entry!, m));
         rootSessions.set(rootSessionID, entry);
@@ -211,6 +215,9 @@ export function createPlugin(
           if (!event.system.some((p: any) => typeof p?.text === "string" && p.text.includes("Your relay ID is"))) {
             event.system.splice(1, 0, { type: "text", text });
           }
+          // The owed list goes in the system prompt, so a compaction cannot hide it.
+          const owed = owedReminder(relay, entry.relayId);
+          if (owed && !event.system.some((p: any) => p?.text === owed)) event.system.push({ type: "text", text: owed });
         }
       };
 
@@ -268,6 +275,14 @@ export function createPlugin(
           } catch {}
         }
         relay.updateAgent(entry.relayId, { busy: false, busyAt: Date.now() });
+        // One follow-up turn per owed id; the cap lives in the entry so a replayed idle cannot loop.
+        const due = nudgeDue(relay, entry.relayId, entry.nudged);
+        if (!due) return;
+        entry.nudged = due.ids;
+        try {
+          await ctx.session.synthetic({ sessionID: entry.rootSessionID, text: due.text, description: "agent-relay", delivery: "steer" });
+          relay.updateAgent(entry.relayId, { busy: true, busyAt: Date.now() });
+        } catch {}
       });
 
       await ctx.session.hook("retry", async () => {

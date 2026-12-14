@@ -241,6 +241,16 @@ test("a script speaking for an agent says so and answers to the agent", () => {
   assert.match(text, /\(reply with relay_send to="aaaa1" in_reply_to="[0-9a-f]{4}"\)$/);
 });
 
+test("a script that cannot be answered carries no reply-expected flag", () => {
+  const { relay, a, b } = setup();
+  const m = relay.sendScript(b.id, "backup done", { fromId: "50000", name: "cron", expectsReply: true });
+  assert.doesNotMatch(formatMessage(m), /reply expected/);
+  assert.equal(relay.owed(b.id).length, 0);
+  // A script speaking for an agent can be answered, so the flag follows the debt.
+  const behalf = relay.sendScript(b.id, "packed", { fromId: "50001", name: "make", expectsReply: true, onBehalfOf: a.id });
+  assert.match(formatMessage(behalf), /reply expected/);
+});
+
 test("pruning a dead session marks its queued mail withheld for the senders", () => {
   const root = tmpRoot("relay-msg-");
   const stateDir = path.join(root, "state");
@@ -434,4 +444,13 @@ test("formatMessage reports the reply target in the fixed header order", () => {
   const m = relay.pending(b.id).find((x) => x.text === "two")!;
   assert.match(formatMessage(m), new RegExp(`, msg ${m.short} \\d{2}:\\d{2}:\\d{2}, reply to ${first.short}\\]`));
   assert.match(formatMessage({ ...m, supersedes: ["abcd"] }), new RegExp(`, reply to ${first.short}, replaces abcd\\]`));
+});
+
+test("formatMessage flags a message that expects a reply", () => {
+  const { relay, a, b } = setup();
+  relay.send(a.id, b.id, "q", 10, { expectsReply: true });
+  const m = relay.pending(b.id)[0];
+  assert.equal(m.expectsReply, true);
+  assert.match(formatMessage(m), new RegExp(`, msg ${m.short} \\d{2}:\\d{2}:\\d{2}, reply expected\\]`));
+  assert.match(formatMessage({ ...m, inReplyTo: "abcd" }), /, reply to abcd, reply expected\]/);
 });
