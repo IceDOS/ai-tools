@@ -13,6 +13,7 @@ const URL_BASE = "@llamacppUrl@";
 const BIN = "icedos";
 const PROVIDER = "llamacpp";
 const IDLE_MS = Number("@llamacppIdleSeconds@") * 1000;
+// Several models share one process, and one is loaded only when it is asked for.
 
 // A 27B model takes tens of seconds to load, well under this.
 const START_TIMEOUT_MS = 180_000;
@@ -91,10 +92,10 @@ export default function (pi: ExtensionAPI) {
   let failedUntil = 0;
   let lastBusyAt = Date.now();
 
-  const get = async (path: string): Promise<Response | null> => {
+  const get = async (path: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<Response | null> => {
     try {
       const res = await fetch(`${URL_BASE}${path}`, {
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       return res.ok ? res : null;
     } catch {
@@ -104,8 +105,10 @@ export default function (pi: ExtensionAPI) {
   const healthy = async () => (await get("/health")) !== null;
 
   // null means unreachable or an unexpected shape, which callers must not treat as idle.
-  const allSlotsIdle = async (): Promise<boolean | null> => {
-    const res = await get("/slots");
+  const slotsIdle = async (modelId?: string): Promise<boolean | null> => {
+    // In router mode /slots is a proxy that needs to know which child to ask.
+    const query = modelId ? `?model=${encodeURIComponent(modelId)}` : "";
+    const res = await get(`/slots${query}`);
     if (!res) return null;
     try {
       const slots = await res.json();
@@ -115,6 +118,35 @@ export default function (pi: ExtensionAPI) {
       return null;
     }
   };
+
+  // /slots needs a model and asking for an unloaded one would load it, so idleness comes from the
+  // model list: nothing loaded is idle, and every loaded model must be too.
+  const routerIdle = async (): Promise<boolean | null> => {
+    const res = await get("/models");
+    if (!res) return null;
+    let data: any;
+    try {
+      data = (await res.json())?.data;
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(data) || data.length === 0) return null;
+    // Loading, sleeping or downloading models must not be stopped half way. Sleeping counts as busy
+    // so the model gets the chance to wake by itself; the poll after that one reads it as loaded.
+    const idleStates = new Set(["loaded", "unloaded", "downloaded", "sleeping"]);
+    if (data.some((m: any) => !idleStates.has(m?.status?.value))) return false;
+    const loaded = data
+      .filter((m: any) => m?.status?.value === "loaded")
+      .map((m: any) => m?.id)
+      .filter((id: any) => typeof id === "string" && id !== "");
+    for (const id of loaded) {
+      const idle = await slotsIdle(id);
+      if (idle !== true) return idle;
+    }
+    return true;
+  };
+
+  const allSlotsIdle = async (): Promise<boolean | null> => routerIdle();
 
   const run = (args: string[]) => {
     try {
@@ -126,14 +158,24 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
+  // /health is up before any model is loaded, so the load is paid here, with its own timeout,
+  // instead of inside the request that would time out with nothing to show for it.
+  let warmedId: string | null = null;
+  const warm = async (modelId?: string): Promise<boolean> => {
+    if (!modelId || warmedId === modelId) return true;
+    const res = await get(`/slots?model=${encodeURIComponent(modelId)}`, START_TIMEOUT_MS);
+    if (res) warmedId = modelId;
+    return res !== null;
+  };
+
   // `starting` is set before the first await, so concurrent hooks share one start.
-  const ensureUp = async (notify?: (s: string) => void): Promise<boolean> => {
+  const ensureUp = async (notify?: (s: string) => void, modelId?: string): Promise<boolean> => {
     if (starting) return starting;
     if (Date.now() < failedUntil) return false;
     const attempt = (async () => {
       if (await healthy()) {
         lastBusyAt = Date.now();
-        return true;
+        return warm(modelId);
       }
       notify?.("llamacpp: loading model…");
       run(["llamacpp", "serve", "--detached"]);
@@ -146,6 +188,10 @@ export default function (pi: ExtensionAPI) {
         });
         if (await healthy()) {
           lastBusyAt = Date.now();
+          if (!(await warm(modelId))) {
+            notify?.("llamacpp: model did not load");
+            return true;
+          }
           notify?.("llamacpp: ready");
           return true;
         }
@@ -176,6 +222,7 @@ export default function (pi: ExtensionAPI) {
       }
       if (Date.now() - lastBusyAt < IDLE_MS) return;
       run(["llamacpp", "stop"]);
+      warmedId = null;
       lastBusyAt = Date.now();
     }, IDLE_CHECK_MS);
     idleTimer.unref?.();
@@ -189,7 +236,10 @@ export default function (pi: ExtensionAPI) {
   // Last chance to free VRAM once the poller is gone; never stops a busy server.
   const stopIfIdle = async () => {
     if (IDLE_MS <= 0) return;
-    if ((await allSlotsIdle()) === true) run(["llamacpp", "stop"]);
+    if ((await allSlotsIdle()) === true) {
+      run(["llamacpp", "stop"]);
+      warmedId = null;
+    }
   };
 
   // The payload carries a bare model id, not "provider/id", so the provider comes from the registry.
@@ -233,7 +283,7 @@ export default function (pi: ExtensionAPI) {
   // Not awaited: set_model's RPC times out before a ~35 s cold load, which would fail the
   // selection. before_provider_request waits on the same promise instead.
   const beginLoad = (ctx: any) => {
-    void ensureUp(notifier(ctx)).catch(() => {});
+    void ensureUp(notifier(ctx), ctx?.model?.id).catch(() => {});
   };
   // Refreshes only an existing marker, so a cloud-only session never registers.
   const heartbeat = setInterval(() => {
@@ -270,7 +320,7 @@ export default function (pi: ExtensionAPI) {
     if (!enabled || !isLocal(ctx, event?.payload?.model)) return;
     lastBusyAt = Date.now();
     startIdleWatch();
-    await ensureUp(notifier(ctx));
+    await ensureUp(notifier(ctx), event?.payload?.model ?? ctx?.model?.id);
   });
 
   // Also fires on reload/new/fork, which leave old closures' timers running, so always clear the poller.
@@ -288,6 +338,7 @@ export default function (pi: ExtensionAPI) {
     description: "Stop the local llama.cpp server and free its VRAM",
     handler: async (_args: any, ctx: any) => {
       run(["llamacpp", "stop"]);
+      warmedId = null;
       ctx?.ui?.notify?.("llamacpp: stopped");
     },
   });
@@ -295,7 +346,7 @@ export default function (pi: ExtensionAPI) {
     description: "Start the local llama.cpp server",
     handler: async (_args: any, ctx: any) => {
       failedUntil = 0;
-      const ok = await ensureUp(notifier(ctx));
+      const ok = await ensureUp(notifier(ctx), ctx?.model?.id);
       if (!ok) ctx?.ui?.notify?.("llamacpp: failed to start");
     },
   });
