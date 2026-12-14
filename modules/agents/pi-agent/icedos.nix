@@ -402,7 +402,6 @@
           ];
 
           pkgSource = name: version: "npm:${name}" + lib.optionalString (version != "") "@${version}";
-          piPackages = cfg.packages ++ map (p: pkgSource p.npm ext.${p.key}.version) optionPackages;
 
           versionPattern = "[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?";
           badVersions = lib.filter (x: x.value != "" && builtins.match versionPattern x.value == null) (

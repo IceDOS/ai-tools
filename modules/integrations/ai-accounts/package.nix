@@ -1,6 +1,5 @@
 # Shared with the agent modules that wrap their binaries through ai-account.
 {
-  callPackage,
   lib,
   python3Packages,
   xdg-dbus-proxy,

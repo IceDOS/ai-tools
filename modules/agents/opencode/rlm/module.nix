@@ -11,8 +11,6 @@ let
     mkStrOption
     ;
 
-  pluginDir = ./plugin;
-
   getRlmBase = pkgs: import ../../../mcp/rlm/package.nix { inherit pkgs lib; };
 in
 {

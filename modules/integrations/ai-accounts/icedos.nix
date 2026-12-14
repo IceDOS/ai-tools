@@ -62,13 +62,12 @@
     };
 
   outputs.nixosModules =
-    { repoUrl, ... }:
+    { ... }:
     [
       (
         {
           config,
           icedosLib,
-          lib,
           pkgs,
           ...
         }:

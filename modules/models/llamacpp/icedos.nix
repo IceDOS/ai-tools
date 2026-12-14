@@ -493,9 +493,10 @@
               }"
             ]
             # Compare against the [*] value, since 0 (every expert layer on the GPU) is an override too.
-            ++ lib.optional (s.cpuMoe != defaultCpuMoe && !(builtins.hasAttr "n-cpu-moe" s.flags)) (
-              "n-cpu-moe = ${toString s.cpuMoe}"
-            )
+            ++ lib.optional (
+              s.cpuMoe != defaultCpuMoe && !(builtins.hasAttr "n-cpu-moe" s.flags)
+            ) "n-cpu-moe = ${toString s.cpuMoe}"
+
             ++ lib.optionals (s.mmproj != "") [
               "mmproj = ${s.mmproj}"
               "image-min-tokens = 1024"
