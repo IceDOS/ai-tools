@@ -160,12 +160,13 @@
           # The bar is alimit's shared agent status line.
           alimitPkg = pkgs.callPackage ../../integrations/alimit/package.nix { };
 
-          # statusline.py imports terminal_title.py and tool_state.py from its own directory,
-          # and the tool timer hook runs from the same one.
+          # statusline.py and the tool timer and prompt hooks import their siblings from this one dir;
+          # agent_title.py exists only with pi-agent's opencode-free, and refresh_topic skips the topic without it.
           agentScripts = pkgs.runCommand "antigravity-agent-scripts" { } ''
             mkdir -p $out
             cp ${./statusline.py} $out/statusline.py
             cp ${../lib/terminal-title/terminal_title.py} $out/terminal_title.py
+            ${lib.optionalString (pkgs ? agent-title) "cp ${pkgs.agent-title}/lib/agent-title/agent_title.py $out/agent_title.py"}
             cp ${../lib/terminal-title/tool_state.py} $out/tool_state.py
             cp ${./tool_timer.py} $out/tool_timer.py
           '';
@@ -237,6 +238,14 @@
                     ];
                     # Stop takes handlers directly; a matcher wrapper makes agy reject the whole plugin.
                     Stop = toolTimerHook "Stop";
+                    # Carries lastUserInput; a new prompt spawns a detached title worker.
+                    PreInvocation = [
+                      {
+                        type = "command";
+                        command = "${pkgs.python3}/bin/python3 ${agentScripts}/terminal_title.py prompt";
+                        timeout = 10;
+                      }
+                    ];
                   };
                 }
               )

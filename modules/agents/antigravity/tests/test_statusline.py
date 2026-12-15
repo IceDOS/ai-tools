@@ -117,6 +117,7 @@ class TestTerminalTitle(unittest.TestCase):
         self.tty = str(tty)
         self.patch("STATE_DIR", self.state_dir)
         self.patch("RELAY_ROOT", self.state_dir / "relay")
+        self.patch("SUMMARIES", self.dir / "no-summaries.db")
         # the ticker reads the tool call the hook recorded from the same runtime dir
         tools = mock.patch("tool_state.STATE_DIR", self.state_dir)
         self.addCleanup(tools.stop)
@@ -150,10 +151,146 @@ class TestTerminalTitle(unittest.TestCase):
         self.patch("conversation_title", mock.Mock(return_value=""))
         self.assertEqual(terminal_title.title_text({}), "Antigravity")
 
+    def test_title_text_prefers_name_then_topic_then_agy_title_then_the_db(self):
+        self.patch("conversation_title", mock.Mock(return_value="Generated"))
+        topic = {"conversation": "c1", "topic": "Rolling topic", "topic_conversation": "c1", "agy_title": "Agy title"}
+        # claude-code's display name is final.
+        self.assertEqual(terminal_title.title_text({**topic, "name": "My task"}), "My task")
+        self.assertEqual(terminal_title.title_text(topic), "Rolling topic")
+        # A topic from the conversation before a /resume is stale.
+        self.assertEqual(terminal_title.title_text({**topic, "conversation": "c2"}), "Agy title")
+        self.assertEqual(terminal_title.title_text({"conversation": "c1"}), "Generated")
+
+    def prompt_hook(self, payload):
+        self.patch("find_agy", mock.Mock(return_value=7))
+        self.patch("tty_path", mock.Mock(return_value=self.tty))
+        popen = self.patch("subprocess.Popen", mock.Mock())
+        terminal_title.note_prompt(payload)
+        return popen
+
+    def test_prompt_hook_spawns_one_detached_worker_per_new_prompt(self):
+        payload = {"lastUserInput": "fix the title", "conversationId": "c1"}
+        popen = self.prompt_hook(payload)
+        self.assertEqual(popen.call_args.args[0][2:], ["topic", self.tty])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        state = terminal_title.load(self.tty)
+        self.assertEqual((state["prompt"], state["prompt_conversation"]), ("fix the title", "c1"))
+        # PreInvocation repeats per model step with the same prompt: no second worker.
+        self.assertEqual(self.prompt_hook(payload).call_count, 0)
+        self.assertEqual(self.prompt_hook({**payload, "lastUserInput": "now docs"}).call_count, 1)
+        self.assertEqual(self.prompt_hook({"conversationId": "c1"}).call_count, 0)
+
+    def test_agy_title_does_not_stop_the_topic(self):
+        terminal_title.save(self.tty, {"agy": 7, "conversation": "c1", "agy_title": "Agy title"})
+        self.assertEqual(self.prompt_hook({"lastUserInput": "fix the title", "conversationId": "c1"}).call_count, 1)
+        self.patch("conversation_title", mock.Mock(return_value=""))
+        terminal_title.save(self.tty, {"topic": "Title Fix", "topic_conversation": "c1"})
+        self.assertEqual(terminal_title.title_text(terminal_title.load(self.tty)), "Title Fix")
+
+    def status(self, conversation, title):
+        self.patch("find_agy", mock.Mock(return_value=7))
+        self.patch("tty_path", mock.Mock(return_value=self.tty))
+        terminal_title.update({"conversation_id": conversation, "conversation_title": title}, start_ticker=False)
+        return terminal_title.load(self.tty)
+
+    def test_a_rename_after_a_topic_wins_and_stops_new_topics(self):
+        self.patch("conversation_title", mock.Mock(return_value=""))
+        self.status("c1", "Auto Title")
+        terminal_title.save(self.tty, {"topic": "Rolling Topic", "topic_conversation": "c1"})
+        self.assertEqual(terminal_title.title_text(terminal_title.load(self.tty)), "Rolling Topic")
+        state = self.status("c1", "My Rename")
+        self.assertEqual(state["agy_renamed"], "c1")
+        self.assertEqual(terminal_title.title_text(state), "My Rename")
+        self.assertEqual(self.prompt_hook({"lastUserInput": "another long prompt", "conversationId": "c1"}).call_count, 0)
+
+    def test_the_auto_titles_first_appearance_is_not_a_rename(self):
+        self.status("c1", None)
+        state = self.status("c1", "Auto Title")
+        self.assertNotIn("agy_renamed", state)
+        state = self.status("c1", "Auto Title")
+        self.assertNotIn("agy_renamed", state)
+
+    def test_a_new_conversation_resets_the_rename(self):
+        self.patch("conversation_title", mock.Mock(return_value=""))
+        self.status("c1", "Auto Title")
+        self.status("c1", "My Rename")
+        # A different conversation's title is not a rename of c1's.
+        state = self.status("c2", "Other Auto Title")
+        self.assertEqual(state["agy_renamed"], "c1")
+        terminal_title.save(self.tty, {"topic": "C2 Topic", "topic_conversation": "c2"})
+        self.assertEqual(terminal_title.title_text(terminal_title.load(self.tty)), "C2 Topic")
+        self.assertEqual(self.prompt_hook({"lastUserInput": "another long prompt", "conversationId": "c2"}).call_count, 1)
+
+    def fake_generator(self, generate):
+        module = mock.Mock(generate=generate)
+        patcher = mock.patch.dict(sys.modules, {"agent_title": module})
+        self.addCleanup(patcher.stop)
+        patcher.start()
+        return module
+
+    def test_topic_worker_stores_the_topic_with_its_conversation(self):
+        terminal_title.save(self.tty, {"agy": 7, "prompt": "fix it now", "prompt_conversation": "c1",
+                                       "topic": "Old Topic", "topic_conversation": "c1"})
+        module = self.fake_generator(mock.Mock(return_value="Title Fix"))
+        terminal_title.refresh_topic(self.tty)
+        module.generate.assert_called_once_with("fix it now", current="Old Topic")
+        state = terminal_title.load(self.tty)
+        self.assertEqual((state["topic"], state["topic_conversation"]), ("Title Fix", "c1"))
+
+    def test_topic_worker_drops_a_stale_result(self):
+        terminal_title.save(self.tty, {"agy": 7, "prompt": "first prompt here", "prompt_conversation": "c1"})
+
+        def newer_prompt_lands(prompt, current=None):
+            terminal_title.save(self.tty, {"prompt": "second prompt here"})
+            return "First Topic"
+
+        self.fake_generator(newer_prompt_lands)
+        terminal_title.refresh_topic(self.tty)
+        self.assertNotIn("topic", terminal_title.load(self.tty))
+
+    def test_topic_worker_skips_without_the_generator(self):
+        terminal_title.save(self.tty, {"agy": 7, "prompt": "fix it now", "topic": "Kept"})
+        patcher = mock.patch.dict(sys.modules, {"agent_title": None})  # None makes import raise ImportError
+        self.addCleanup(patcher.stop)
+        patcher.start()
+        terminal_title.refresh_topic(self.tty)
+        self.assertEqual(terminal_title.load(self.tty)["topic"], "Kept")
+
+    def test_topic_worker_keeps_the_title_when_generation_fails(self):
+        terminal_title.save(self.tty, {"agy": 7, "prompt": "fix it now", "topic": "Kept"})
+        self.fake_generator(mock.Mock(return_value=None))
+        terminal_title.refresh_topic(self.tty)
+        self.assertEqual(terminal_title.load(self.tty)["topic"], "Kept")
+
     def test_title_text_is_cut_to_the_title_width(self):
         text = terminal_title.title_text({"name": "x" * 200})
         self.assertEqual(len(text), terminal_title.TITLE_MAX)
         self.assertTrue(text.endswith("\u2026"))
+
+    def summaries(self, rows):
+        db = self.dir / "summaries.db"
+        connection = sqlite3.connect(db)
+        connection.execute("create table if not exists conversation_summaries (conversation_id primary key, title, preview)")
+        connection.executemany("insert or replace into conversation_summaries values (?, ?, ?)", rows)
+        connection.commit()
+        connection.close()
+        self.patch("SUMMARIES", db)
+
+    def test_update_takes_agy_title_from_the_db_but_never_the_preview(self):
+        self.summaries([("c1", "", "explain btrfs subvolumes")])
+        self.assertIsNone(self.status("c1", None)["agy_title"])
+        self.summaries([("c1", "Btrfs Subvolume Explanation", "explain btrfs subvolumes")])
+        state = self.status("c1", None)
+        self.assertEqual(state["agy_title"], "Btrfs Subvolume Explanation")
+        self.assertNotIn("agy_renamed", state, "the generated title's first appearance is no rename")
+
+    def test_a_rename_in_the_db_flips_agy_renamed(self):
+        self.summaries([("c1", "Btrfs Subvolume Explanation", "p")])
+        self.status("c1", None)
+        self.summaries([("c1", "My Custom Title", "p")])
+        state = self.status("c1", None)
+        self.assertEqual(state["agy_renamed"], "c1")
+        self.assertEqual(terminal_title.title_text({**state, "topic": "Topic", "topic_conversation": "c1"}), "My Custom Title")
 
     def test_conversation_title_reads_the_generated_title_then_the_first_prompt(self):
         db = self.dir / "summaries.db"
@@ -243,7 +380,7 @@ class TestTerminalTitle(unittest.TestCase):
         )
         self.assertEqual(
             terminal_title.load(self.tty),
-            {"agy": 7, "conversation": "c1", "name": "My task", "working": True, "turn_start": 1000.0, "banner": None},
+            {"agy": 7, "conversation": "c1", "agy_title": "My task", "working": True, "turn_start": 1000.0, "banner": None},
         )
         self.assertEqual(popen.call_count, 1)
         self.assertEqual(popen.call_args.args[0][2:], ["tick", self.tty])

@@ -160,9 +160,10 @@ def emit_to_tty(tty, title=""):
         pass
 
 
-def conversation_title(conversation):
+def summary(conversation):
+    """(title, preview) of agy's summaries row, empty strings when there is none."""
     if not conversation:
-        return ""
+        return "", ""
     try:
         if SUMMARIES.exists():
             with sqlite3.connect(f"file:{SUMMARIES}?mode=ro", uri=True, timeout=0.5) as db:
@@ -170,14 +171,32 @@ def conversation_title(conversation):
                     "select title, preview from conversation_summaries where conversation_id = ?",
                     (conversation,),
                 ).fetchone()
-                return next((t for t in row or () if t and t.strip()), "")
+                if row:
+                    return row[0] or "", row[1] or ""
     except sqlite3.Error:
         pass
-    return ""
+    return "", ""
+
+
+def conversation_title(conversation):
+    return next((t for t in summary(conversation) if t.strip()), "")
+
+
+def current_topic(state):
+    # A topic generated for another conversation (after /resume) is stale here.
+    if state.get("topic_conversation") != state.get("conversation"):
+        return None
+    return state.get("topic")
+
+
+def renamed(state):
+    return bool(state.get("conversation")) and state.get("agy_renamed") == state.get("conversation")
 
 
 def title_text(state, fallback=None):
-    name = state.get("name")
+    # "name" is final (claude-code's display name); agy's title ranks below the topic unless /renamed.
+    agy_title = state.get("agy_title")
+    name = state.get("name") or (renamed(state) and agy_title) or current_topic(state) or agy_title
     if not name and state.get("conversation"):
         name = conversation_title(state.get("conversation"))
     text = " ".join((name or "").split())
@@ -313,10 +332,18 @@ def update(payload, start_ticker=True):
         banner = compose_banner(elapsed)
         turn_start = None
 
+    conversation = payload.get("conversation_id") or None
+    # The payload rarely carries the title; the preview is left out so it can't pass for a rename.
+    agy_title = payload.get("conversation_title") or summary(conversation)[0].strip() or None
+    prev_title = cur.get("agy_title") if cur.get("conversation") == conversation else None
+    # agy auto-titles only an untitled conversation, so a title replacing another is the user's /rename.
+    rename = {"agy_renamed": conversation} if conversation and prev_title and agy_title and agy_title != prev_title else {}
+
     save(tty, {
         "agy": agy,
-        "conversation": payload.get("conversation_id") or None,
-        "name": payload.get("conversation_title") or None,
+        "conversation": conversation,
+        "agy_title": agy_title,
+        **rename,
         "working": working,
         "turn_start": turn_start,
         "banner": banner,
@@ -331,8 +358,62 @@ def update(payload, start_ticker=True):
     return banner
 
 
+def note_prompt(payload):
+    """agy PreInvocation hook: a new user prompt starts a detached topic worker."""
+    prompt = payload.get("lastUserInput")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return
+    agy = find_agy()
+    if agy is None or not (tty := tty_path(agy)):
+        return
+    conversation = payload.get("conversationId") or None
+    cur = load(tty, owner=agy)
+    # PreInvocation fires on every model step, so only a changed prompt is a new turn.
+    if (cur.get("prompt"), cur.get("prompt_conversation")) == (prompt, conversation):
+        return
+    # A /renamed conversation keeps the user's title, so no topic is needed.
+    if conversation and cur.get("agy_renamed") == conversation:
+        return
+    save(tty, {"agy": agy, "prompt": prompt, "prompt_conversation": conversation})
+    subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), "topic", tty],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        close_fds=True, start_new_session=True,
+    )
+
+
+def refresh_topic(tty):
+    state = load(tty)
+    prompt, conversation = state.get("prompt"), state.get("prompt_conversation")
+    if not prompt:
+        return
+    try:
+        import agent_title
+    except ImportError:
+        return
+    current = state.get("topic") if state.get("topic_conversation") == conversation else None
+    topic = agent_title.generate(prompt, current=current)
+    latest = load(tty)
+    # A newer prompt or a new owner of the tty landed meanwhile: its own worker writes the topic.
+    if not topic or _owner(latest) != _owner(state) or latest.get("prompt") != prompt:
+        return
+    if latest.get("prompt_conversation") != conversation:
+        return
+    save(tty, {"topic": topic, "topic_conversation": conversation})
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["tick"] and len(sys.argv) == 3:
         tick(sys.argv[2])
+    elif sys.argv[1:2] == ["topic"] and len(sys.argv) == 3:
+        refresh_topic(sys.argv[2])
+    elif sys.argv[1:] == ["prompt"]:
+        try:
+            payload = json.load(sys.stdin)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            note_prompt(payload)
+        print("{}")
     else:
-        sys.exit("usage: terminal_title.py tick TTY")
+        sys.exit("usage: terminal_title.py tick TTY | topic TTY | prompt < payload")
