@@ -1,3 +1,9 @@
 [icedos.ai-tools.agents.freebuff]
 # Free coding agent (freebuff.com), from the prebuilt binary its npm launcher downloads.
 # Sign in with `freebuff login`; state lives in ~/.config/manicode.
+
+# Terminal title "<glyph> <topic>" from a pty proxy around freebuff; glyphs must share one width in the title font.
+[icedos.ai-tools.agents.freebuff.terminal-title]
+enable = true
+idleGlyph = "◇"
+workingGlyphs = ["◐", "◓", "◑", "◒"]
