@@ -846,15 +846,36 @@
           ];
 
           nixpkgs.overlays = [
-            (final: _prev: {
-              pi-agent = final.callPackage ./package.nix {
-                pi-coding-agent = piUnwrapped;
-                inherit (icedosLib.packaging) installDesktopEntry;
-                inherit (cfg) desktopEntry;
-                defaultAgentDir = dataDirLib.shell cfg.settings.dataDir;
-                extraWrapperArgs = clmWrapperArgs ++ rlmWrapperArgs ++ envWrapperArgs;
-              };
-            })
+            (
+              final: _prev:
+              {
+                pi-agent = final.callPackage ./package.nix {
+                  pi-coding-agent = piUnwrapped;
+                  inherit (icedosLib.packaging) installDesktopEntry;
+                  inherit (cfg) desktopEntry;
+                  defaultAgentDir = dataDirLib.shell cfg.settings.dataDir;
+                  extraWrapperArgs = clmWrapperArgs ++ rlmWrapperArgs ++ envWrapperArgs;
+                };
+              }
+              # Other agents title sessions through this pi; absent when opencode-free is off.
+              // lib.optionalAttrs ext.opencodeFree {
+                agent-title = final.callPackage ../lib/terminal-title/package.nix {
+                  pi = final.pi-agent;
+                  opencodeFreeExtension = "${extensionBundle}/opencode-free.ts";
+                  # Same hook as sessions, but capped so a limited title rotates at most 3 times.
+                  rateLimitHookExtension =
+                    if rateLimitHooks == [ ] then
+                      null
+                    else
+                      substituteTs "rate-limit-hook.ts" ./extensions/rate-limit-hook.ts {
+                        rateLimitHooks = builtins.toJSON rateLimitHooks;
+                        maxRetries = "3";
+                        fallbackModels = builtins.toJSON (lib.optionals vpnOn vpn.fallbackModels);
+                        fallbackReturn = vpn.fallbackReturn;
+                      };
+                };
+              }
+            )
           ];
 
           environment.systemPackages = [
