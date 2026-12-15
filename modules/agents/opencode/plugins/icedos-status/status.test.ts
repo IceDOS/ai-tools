@@ -36,6 +36,13 @@ import {
   readChildLogSample,
   readRelayState,
   updateToolProgress,
+  createTopicState,
+  inboxPromptText,
+  noteRename,
+  noteTitle,
+  requestTopic,
+  runAgentTitle,
+  sessionTitle,
 } from "./lib.ts";
 
 test("formatDuration formats seconds under a minute", () => {
@@ -453,4 +460,85 @@ test("readRelayState reads the relay id, group and live peers from agent-relay f
 test("withRelay puts the relay ID between the glyph and the title", () => {
   assert.equal(composeTitle("▲", withRelay("My Session", "49bcd"), "OpenCode", "⏱ bash 2s"), "▲ 49bcd · My Session · ⏱ bash 2s");
   assert.equal(withRelay("My Session", ""), "My Session");
+});
+
+test("sessionTitle: user name beats topic beats OpenCode's title beats fallback", () => {
+  const s = createTopicState();
+  assert.equal(sessionTitle(s, "a", undefined), DEFAULT_FALLBACK_TITLE);
+  assert.equal(sessionTitle(s, "a", "New session - 2026-12-15T10:00:00.000Z"), DEFAULT_FALLBACK_TITLE);
+  noteTitle(s, "a", undefined);
+  noteRename(s, "a", "Auto title"); // OpenCode's one-time title, from the fallback
+  assert.equal(sessionTitle(s, "a", "Auto title"), "Auto title");
+  s.topics.a = "Generated topic";
+  assert.equal(sessionTitle(s, "a", "Auto title"), "Generated topic");
+  noteRename(s, "a", "My name");
+  assert.equal(sessionTitle(s, "a", "My name"), "My name");
+});
+
+test("noteRename: a resumed session's first rename is the user's", () => {
+  const s = createTopicState();
+  noteTitle(s, "b", "Existing title");
+  noteRename(s, "b", "Existing title");
+  assert.equal(s.userNamed.b, undefined);
+  noteRename(s, "b", "Renamed");
+  assert.equal(s.userNamed.b, true);
+});
+
+test("inboxPromptText takes typed prompts and relay messages only", () => {
+  assert.equal(inboxPromptText({ type: "user", payload: { text: "hi there" } }), "hi there");
+  assert.equal(inboxPromptText({ type: "synthetic", payload: { text: "relay", description: "agent-relay" } }), "relay");
+  assert.equal(inboxPromptText({ type: "synthetic", payload: { text: "x" } }), "");
+  assert.equal(inboxPromptText({ type: "compaction", payload: {} }), "");
+});
+
+test("requestTopic passes --current and skips short follow-ups once a topic exists", async () => {
+  const s = createTopicState();
+  const calls: string[][] = [];
+  const run = async (args: string[]) => {
+    calls.push(args);
+    return `topic ${calls.length}`;
+  };
+  assert.equal(await requestTopic(s, "a", "yes", run), true); // no topic yet: short prompts still count
+  assert.deepEqual(calls[0], []);
+  assert.equal(await requestTopic(s, "a", "continue", run), false);
+  assert.equal(calls.length, 1);
+  assert.equal(await requestTopic(s, "a", "now refactor the parser", run), true);
+  assert.deepEqual(calls[1], ["--current", "topic 1"]);
+  assert.equal(s.topics.a, "topic 2");
+});
+
+test("requestTopic: a late result for an older prompt or a renamed session does not land", async () => {
+  const s = createTopicState();
+  const resolvers: Array<(t: string) => void> = [];
+  const run = () => new Promise<string | undefined>((r) => resolvers.push(r));
+  const first = requestTopic(s, "a", "first long prompt here", run);
+  const second = requestTopic(s, "a", "second long prompt here", run);
+  const other = requestTopic(s, "b", "other session prompt", run);
+  resolvers[1]("Second");
+  resolvers[0]("First");
+  resolvers[2]("Other");
+  assert.deepEqual(await Promise.all([first, second, other]), [false, true, true]);
+  assert.equal(s.topics.a, "Second");
+  assert.equal(s.topics.b, "Other");
+
+  const late = requestTopic(s, "b", "another long prompt", run);
+  noteRename(s, "b", "Real title");
+  noteRename(s, "b", "User name");
+  resolvers[3]("Late");
+  assert.equal(await late, false);
+  assert.equal(sessionTitle(s, "b", "User name"), "User name");
+});
+
+test("runAgentTitle reads stdin, prints the title, and treats exit 1 as no title", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "agent-title-"));
+  try {
+    const bin = path.join(dir, "agent-title");
+    writeFileSync(bin, '#!/bin/sh\nin=$(cat)\n[ "$in" = fail ] && exit 1\necho "$* | $in"\n', { mode: 0o755 });
+    const run = runAgentTitle(bin);
+    assert.equal(await run(["--current", "Old"], "hello"), "--current Old | hello");
+    assert.equal(await run([], "fail"), undefined);
+    assert.equal(await runAgentTitle(path.join(dir, "missing"))([], "x"), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

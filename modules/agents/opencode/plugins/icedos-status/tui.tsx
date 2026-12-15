@@ -11,11 +11,15 @@ import {
   composeToolTimer,
   composeTurnEnd,
   createToolTracker,
+  createTopicState,
   DEFAULT_FALLBACK_TITLE,
   DEFAULT_IDLE_GLYPH,
   DEFAULT_WORKING_GLYPHS,
   finishTool,
   getOldestRunningTool,
+  inboxPromptText,
+  noteRename,
+  noteTitle,
   parseRlmChildrenRow,
   readChildLogSample,
   readRelayId,
@@ -23,6 +27,9 @@ import {
   pickGlyph,
   withRelay,
   recordToolName,
+  requestTopic,
+  runAgentTitle,
+  sessionTitle,
   startTool,
   updateToolProgress,
 } from "./lib.ts";
@@ -83,6 +90,7 @@ export default Plugin.define({
       let tickCount = 0;
       let relaySession: string | undefined;
       let relayId = "";
+      const topics = createTopicState();
       const updateTitle = () => {
         const route = context.ui.router.current();
         const sessionID = route.type === "session" ? route.sessionID : undefined;
@@ -99,7 +107,8 @@ export default Plugin.define({
             Boolean(oldest)
           : runningSessions.size > 0 || Object.keys(tracker.running).length > 0;
         const glyph = pickGlyph(isRunning, tickCount++, idleGlyph, workingGlyphs);
-        const titleText = session?.title || DEFAULT_FALLBACK_TITLE;
+        if (sessionID) noteTitle(topics, sessionID, session?.title);
+        const titleText = sessionID ? sessionTitle(topics, sessionID, session?.title) : DEFAULT_FALLBACK_TITLE;
         const timer = oldest ? composeToolTimer(oldest.tool, Date.now() - oldest.start) : undefined;
         const nextTitle = composeTitle(
           glyph,
@@ -112,6 +121,25 @@ export default Plugin.define({
           context.renderer.setTerminalTitle(nextTitle);
         }
       };
+
+      cleanups.push(context.data.on("session.renamed", (event) => noteRename(topics, event.data.sessionID, event.data.title)));
+      // agent-title runs off the event loop; the title updates when its answer lands.
+      const titleCommand = typeof context.options.titleCommand === "string" ? context.options.titleCommand : "";
+      if (titleCommand) {
+        const run = runAgentTitle(titleCommand);
+        // A result landing after shutdown must not touch the disposed renderer.
+        let closed = false;
+        cleanups.push(() => {
+          closed = true;
+        });
+        cleanups.push(
+          context.data.on("session.inbox.enqueued", (event) => {
+            void requestTopic(topics, event.data.sessionID, inboxPromptText(event.data.item), run).then(
+              (landed) => landed && !closed && updateTitle(),
+            );
+          }),
+        );
+      }
 
       const titleInterval = setInterval(updateTitle, 250);
       cleanups.push(() => clearInterval(titleInterval));

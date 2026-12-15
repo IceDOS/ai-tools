@@ -317,7 +317,9 @@ in
                         inherit (cfg) toolTimer;
                         vpnRow = vpn.enable;
                         rlmRow = cfg.extensions.recursive-language-models.enable;
-                      };
+                      }
+                      # agent-title exists only with pi-agent's opencode-free; without it no topics are requested.
+                      // optionalAttrs (pkgs ? agent-title) { titleCommand = "${pkgs.agent-title}/bin/agent-title"; };
                     };
 
                 mergedPlugins =

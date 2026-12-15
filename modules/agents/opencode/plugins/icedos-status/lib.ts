@@ -1,4 +1,5 @@
 // Pure helpers for icedos-status plugin: time formatting, title composition, glyph selection.
+import { execFile } from "node:child_process";
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 
 export const DEFAULT_IDLE_GLYPH = "◫";
@@ -458,4 +459,85 @@ export function updateToolProgress(
   if (state.running[id]) {
     state.running[id].tool = state.names[id] || "tool";
   }
+}
+
+// A reply like "yes" or "continue" keeps the topic the session already has.
+export const MIN_PROMPT_CHARS = 12;
+const OPENCODE_FALLBACK_TITLE = /^(New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+export function isFallbackTitle(title?: string): boolean {
+  return !title || OPENCODE_FALLBACK_TITLE.test(title);
+}
+
+export interface TopicState {
+  topics: Record<string, string>;
+  // Latest request per session; a result with an older token is stale.
+  pending: Record<string, number>;
+  userNamed: Record<string, boolean>;
+  seen: Record<string, string>;
+  seq: number;
+}
+
+export function createTopicState(): TopicState {
+  return { topics: {}, pending: {}, userNamed: {}, seen: {}, seq: 0 };
+}
+
+export type TitleRunner = (args: string[], prompt: string) => Promise<string | undefined>;
+
+// agent-title reads the prompt on stdin and prints the title, or exits 1 with none.
+// Above agent-title's own 90s deadline, so it kills pi itself instead of being killed and orphaning pi.
+export function runAgentTitle(command: string, timeoutMs = 100_000): TitleRunner {
+  return (args, prompt) =>
+    new Promise((resolve) => {
+      const child = execFile(command, args, { timeout: timeoutMs }, (err, stdout) => {
+        resolve((err ? "" : stdout.trim().split("\n")[0]?.trim()) || undefined);
+      });
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(prompt);
+    });
+}
+
+// The prompt text of an inbox item: typed prompts and agent-relay messages, as pi titles both.
+export function inboxPromptText(item: any): string {
+  if (item?.type === "user") return String(item.payload?.text ?? "");
+  if (item?.type === "synthetic" && item.payload?.description === "agent-relay") return String(item.payload.text ?? "");
+  return "";
+}
+
+// Resolves true when a new topic landed. A late result for an older prompt is dropped.
+export async function requestTopic(
+  state: TopicState,
+  sessionID: string,
+  prompt: string,
+  run: TitleRunner,
+): Promise<boolean> {
+  if (state.userNamed[sessionID] || !prompt.trim()) return false;
+  const current = state.topics[sessionID];
+  if (current && prompt.trim().length < MIN_PROMPT_CHARS) return false;
+  const token = ++state.seq;
+  state.pending[sessionID] = token;
+  const title = await run(current ? ["--current", current] : [], prompt).catch(() => undefined);
+  if (state.pending[sessionID] !== token) return false;
+  delete state.pending[sessionID];
+  if (!title || state.userNamed[sessionID]) return false;
+  state.topics[sessionID] = title;
+  return true;
+}
+
+// The title the session had when this TUI first saw it.
+export function noteTitle(state: TopicState, sessionID: string, title?: string): void {
+  if (title && state.seen[sessionID] === undefined) state.seen[sessionID] = title;
+}
+
+// OpenCode titles a session once, from its fallback; a rename of a real title is the user's.
+export function noteRename(state: TopicState, sessionID: string, title: string): void {
+  const prev = state.seen[sessionID];
+  if (!isFallbackTitle(prev) && prev !== title) state.userNamed[sessionID] = true;
+  state.seen[sessionID] = title;
+}
+
+// A user-set name wins, then the generated topic, then OpenCode's own title.
+export function sessionTitle(state: TopicState, sessionID: string, ownTitle?: string): string {
+  if (state.userNamed[sessionID] && ownTitle) return ownTitle;
+  return state.topics[sessionID] || (isFallbackTitle(ownTitle) ? DEFAULT_FALLBACK_TITLE : ownTitle!);
 }
