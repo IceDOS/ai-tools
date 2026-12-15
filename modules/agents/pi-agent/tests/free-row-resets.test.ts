@@ -180,7 +180,7 @@ test("cells read folder, reqs, token totals, split by the model's own dot", asyn
   });
   assert.match(
     line,
-    /^ tmp • reqs 252 • ↑23k ↓304 {2,}deepseek-v4\.1-flash-free • max$/,
+    /^tmp • reqs 252 • ↑23k ↓304 {2,}deepseek-v4\.1-flash-free • max$/,
     line,
   );
 });

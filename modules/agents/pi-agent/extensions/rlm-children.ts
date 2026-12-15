@@ -385,8 +385,7 @@ export default function (pi: ExtensionAPI) {
     const th = ctx.ui.theme;
     const done = store.children.size - running.length;
     const head = th.fg("dim", `rlm ${running.length} running · ${done} finished · /rlm-children to inspect`);
-    // Leading space matches the padding pi's own string widgets add.
-    const rows = [` ${head}`, ...running.slice(0, 4).map((c) => `  ${childRow(c, th, now)}`)];
+    const rows = [head, ...running.slice(0, 4).map((c) => ` ${childRow(c, th, now)}`)];
     ctx.ui.setWidget(WIDGET, () => new WidgetRows(rows), { placement: "belowEditor" });
   };
 

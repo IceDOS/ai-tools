@@ -510,11 +510,11 @@ export default function (pi: ExtensionAPI) {
       .filter(Boolean)
       .join(` ${dim("•")} `);
     lines.unshift(row);
-    // Leading space matches the padding pi's own string widgets add. The model cell is pinned to
+    // Rows start at column 0 like pi's status row below them. The model cell is pinned to
     // the right edge of the first row, where the usage cells leave room for it.
     ctx.ui.setWidget(
       "cost",
-      () => new WidgetRows(lines.filter((l) => l !== "").map((l) => ` ${l}`), modelCell(ctx)),
+      () => new WidgetRows(lines.filter((l) => l !== ""), modelCell(ctx)),
       { placement: "belowEditor" },
     );
   };
