@@ -59,7 +59,8 @@ function normalizeTopic(raw: string): string | undefined {
 // instead of titling "yes" on its own.
 function topicRequest(prompt: string, current: string | undefined): string {
   const latest = prompt.slice(0, PROMPT_CHARS);
-  if (!current) return latest;
+  // A bare prompt gets answered instead of titled, so it is always wrapped.
+  if (!current) return [`Latest message: ${latest}`, "", "Title the conversation this message starts."].join("\n");
   return [
     `Current title: ${current}`,
     `Latest message: ${latest}`,
@@ -88,18 +89,15 @@ function resolveModel(registry: any, ref: string): Ref | undefined {
 }
 
 // A title is worth a provider call only when it costs nothing or the user asked for one: an explicit
-// `terminal-title.model` is the one model tried, and an unknown name falls through to the rules
-// below. Otherwise only opencode-free titles a session, over its catalog minus the model being
-// chatted with, since its limits are per model. Anywhere else nothing is called and the first
-// prompt is the title.
+// `terminal-title.model` is the one model tried, and an unknown name falls through. Otherwise any
+// session, paid ones included, titles over the opencode-free catalog minus the model being chatted
+// with, since its limits are per model. With no free model available nothing is called.
 function topicModels(session: Ref | undefined, registry: any, override: string): Ref[] {
   const named = override ? resolveModel(registry, override) : undefined;
   if (named) return [named];
-  if (!session || session.provider !== FREE_PROVIDER) return [];
-  const catalog: Ref[] = (registry?.getAvailable?.() ?? []).filter(
-    (model: Ref) => model.provider === FREE_PROVIDER && model.id !== session.id,
+  return (registry?.getAvailable?.() ?? []).filter(
+    (model: Ref) => model.provider === FREE_PROVIDER && !(session?.provider === FREE_PROVIDER && model.id === session.id),
   );
-  return catalog;
 }
 
 function textOf(content: readonly TextBlock[]): string {

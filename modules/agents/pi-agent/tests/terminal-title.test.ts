@@ -47,18 +47,19 @@ test("a title spends a model only when it is free or the option names one", () =
     find: (provider: string, id: string) => known.find((m) => m.provider === provider && m.id === id),
     getAvailable: () => known,
   };
-  // No session model, nothing to title with.
-  assert.deepEqual(lib.topicModels(undefined, registry, ""), []);
-  // A paid session model is never spent on a title.
-  assert.deepEqual(lib.topicModels(paid, registry, ""), []);
+  // Any session, paid or none, titles over the free catalog; the paid model is never spent.
+  assert.deepEqual(lib.topicModels(undefined, registry, "").map((m) => m.id), ["chat", "next"]);
+  assert.deepEqual(lib.topicModels(paid, registry, "").map((m) => m.id), ["chat", "next"]);
   // opencode-free titles from its own catalog, minus the model being chatted with.
   assert.deepEqual(lib.topicModels(zenChat, registry, "").map((m) => m.id), ["next"]);
   // An explicit option is the only model tried, and it may be one the session does not use.
   assert.deepEqual(lib.topicModels(paid, registry, "a/free").map((m) => m.id), ["free"]);
   assert.deepEqual(lib.topicModels(zenChat, registry, "a/free").map((m) => m.id), ["free"]);
   // A name the registry does not know behaves like an empty option.
-  assert.deepEqual(lib.topicModels(paid, registry, "a/nope"), []);
-  assert.deepEqual(lib.topicModels(paid, registry, "no-slash"), []);
+  assert.deepEqual(lib.topicModels(paid, registry, "a/nope").map((m) => m.id), ["chat", "next"]);
+  assert.deepEqual(lib.topicModels(paid, registry, "no-slash").map((m) => m.id), ["chat", "next"]);
+  // No free model available: nothing is called.
+  assert.deepEqual(lib.topicModels(paid, { getAvailable: () => [paid, free] }, ""), []);
   assert.deepEqual(lib.topicModels(zenChat, registry, "a/nope").map((m) => m.id), ["next"]);
   // Naming a model in the catalog is the same as letting the catalog pick it.
   assert.deepEqual(lib.topicModels(zenChat, registry, "opencode-free/next").map((m) => m.id), ["next"]);
@@ -73,8 +74,8 @@ test("on opencode-free the title rotates over the catalog and skips the session'
   const registry = { getAvailable: () => [chat, next, other] };
   // Rate limits are per model, so the model the user is chatting with keeps its quota.
   assert.deepEqual(lib.topicModels(chat, registry, "").map((m) => m.id), ["iceman-free"]);
-  // Another provider gets no title call at all.
-  assert.deepEqual(lib.topicModels(other, registry, ""), []);
+  // Another provider titles over the whole free catalog, since it uses none of it.
+  assert.deepEqual(lib.topicModels(other, registry, "").map((m) => m.id), ["big-pickle", "iceman-free"]);
   // Nothing else in the catalog: no request rather than one on the chat model.
   assert.deepEqual(lib.topicModels(chat, { getAvailable: () => [chat] }, ""), []);
   // An explicit option still wins on opencode-free.
@@ -427,8 +428,11 @@ test("the topic request carries the current title, so a follow-up keeps the subj
   emit("before_agent_start", { messageType: "user", prompt: "and the second one please" });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(requests.length, 2);
-  // The first prompt has no title yet, so it goes in bare.
-  assert.equal(requests[0].messages[0].content, "first prompt");
+  // The first prompt has no title yet; it is still wrapped, or the model answers it.
+  assert.equal(
+    requests[0].messages[0].content,
+    "Latest message: first prompt\n\nTitle the conversation this message starts.",
+  );
   assert.ok(requests[1].messages[0].content.startsWith("Current title: First Topic\n"), requests[1].messages[0].content);
   assert.ok(requests[1].messages[0].content.includes("Latest message: and the second one please"));
   assert.ok(requests[1].messages[0].content.includes("does not change the subject"));
@@ -475,8 +479,32 @@ test("a short first prompt still gets a topic, since the raw prompt would be the
   assert.equal(titles.at(-1), "◴ Bare Yes");
 });
 
-// A title is never worth a paid call: on any other provider the first prompt is the title.
-test("a paid session model gets no title call, and the first prompt stays the title", async () => {
+// A paid session titles over the opencode-free catalog, so the title never spends the paid model.
+test("a paid session titles through opencode-free, keyed on its own session id", async () => {
+  const paid = model("b", "paid", 5, 15);
+  const { emit, streamed, titles } = harness({
+    models: [paid, zen("title")],
+    model: paid,
+    replies: ["Terminal Title Fix", "Different Subject"],
+  });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(streamed.map((m) => `${m.provider}/${m.id}`), ["opencode-free/title"], "never the paid model");
+  // opencode-free's provider keys x-opencode-session on this, and its fetch patch adds the vpn proxy.
+  assert.equal(streamed[0].requestOptions.sessionId, "sess-test:title");
+  assert.equal(titles.at(-1), "◴ Terminal Title Fix");
+
+  emit("agent_settled", { aborted: false });
+  emit("before_agent_start", { messageType: "user", prompt: "a completely different subject entirely" });
+  emit("agent_start");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(streamed.length, 2, "each new prompt rolls the title");
+  assert.equal(titles.at(-1), "◴ Different Subject");
+});
+
+test("a paid session with no free model calls nothing, and the first prompt stays the title", async () => {
   const free = model("a", "free", 0, 0);
   const paid = model("b", "paid", 5, 15);
   const { emit, streamed, titles } = harness({ models: [free, paid], model: paid, reply: "Never Spent" });
@@ -488,28 +516,19 @@ test("a paid session model gets no title call, and the first prompt stays the ti
   assert.equal(titles.at(-1), "◴ please fix the terminal title", "the first prompt is the title");
   emit("agent_settled", { aborted: false });
   assert.equal(titles.at(-1), "◍ please fix the terminal title");
-
-  // A later turn does not re-title the session, so the first prompt keeps standing.
-  emit("before_agent_start", { messageType: "user", prompt: "a completely different subject entirely" });
-  emit("agent_start");
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(streamed.length, 0);
-  assert.equal(titles.at(-1), "◴ please fix the terminal title", "the first prompt, not the latest");
-  emit("agent_settled", { aborted: false });
-  assert.equal(titles.at(-1), "◍ please fix the terminal title");
 });
 
-test("a resumed paid session shows the first prompt from its history, with no call", async () => {
+test("a resumed paid session titles its first prompt from history through opencode-free", async () => {
   const paid = model("b", "paid", 5, 15);
   const history = [
     { type: "message", message: { role: "user", content: "why does the title stay stuck" } },
     { type: "message", message: { role: "user", content: "and now something else" } },
   ];
-  const { emit, streamed, titles } = harness({ models: [paid], model: paid, history });
+  const { emit, streamed, titles } = harness({ models: [paid, zen("title")], model: paid, history, reply: "Stuck Title" });
   emit("session_start", { reason: "resume" });
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(streamed.length, 0, "a resume spends nothing either");
-  assert.equal(titles.at(-1), "◍ why does the title stay stuck", "the first prompt in the history");
+  assert.deepEqual(streamed.map((m) => m.provider), ["opencode-free"]);
+  assert.equal(titles.at(-1), "◍ Stuck Title");
 });
 
 test("terminal-title.model sends the topic call to the named model", async () => {
@@ -529,7 +548,7 @@ test("terminal-title.model sends the topic call to the named model", async () =>
   }
 });
 
-test("an unknown model name on a paid provider calls nothing, like no name at all", async () => {
+test("an unknown model name on a paid provider with no free catalog calls nothing", async () => {
   const free = model("a", "free", 0, 0);
   const paid = model("b", "paid", 5, 15);
   lib.config.model = "a/gone";
