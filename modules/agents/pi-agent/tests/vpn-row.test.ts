@@ -34,21 +34,21 @@ function testNoState() {
 
 function testDirect() {
   withState({ at: 1, mode: "direct", server: null, egressIp: "1.2.3.4" }, () => {
-    assert.strictEqual(rowText(), "vpn direct");
+    assert.strictEqual(rowText(), undefined);
   });
   // An older state file has no mode field at all.
   withState({ at: 1, server: null }, () => {
-    assert.strictEqual(rowText(), "vpn direct");
+    assert.strictEqual(rowText(), undefined);
   });
 }
 
 function testTunnel() {
   withState({ at: 1, mode: "tunnel", proxy: "http://127.0.0.1:25345", server: "nl-12", country: "NL", egressIp: "1.2.3.4" }, () => {
-    assert.strictEqual(rowText(), "vpn tunnel nl-12 NL 1.2.3.4");
+    assert.strictEqual(rowText(), "vpn NL");
   });
   // Rotation has not reported a server yet.
   withState({ at: 1, mode: "tunnel", proxy: "http://127.0.0.1:25345" }, () => {
-    assert.strictEqual(rowText(), "vpn tunnel");
+    assert.strictEqual(rowText(), "vpn");
   });
 }
 
@@ -63,7 +63,7 @@ function testTransientStates() {
     assert.strictEqual(rowText(), "vpn all rate-limited for m-free (refresh in 42s)");
   });
   withState({ at: Date.now() - 60_000, mode: "tunnel", server: "nl-12", allRateLimited: true, refreshIn: 42 }, () => {
-    assert.strictEqual(rowText(), "vpn tunnel nl-12", "an expired wait shows the live mode");
+    assert.strictEqual(rowText(), "vpn nl-12", "an expired wait shows the live mode");
   });
 }
 
@@ -73,16 +73,16 @@ function testFlaggedHostIp() {
     assert.strictEqual(rowText(), "vpn direct (host ip flagged)");
   });
   withState({ at: 1, mode: "direct", hostIpFlaggedUntil: now - 60 }, () => {
-    assert.strictEqual(rowText(), "vpn direct", "an expired flag drops the suffix");
+    assert.strictEqual(rowText(), undefined, "an expired flag hides the row");
   });
   withState({ at: 1, mode: "direct", hostIpFlaggedUntil: null }, () => {
-    assert.strictEqual(rowText(), "vpn direct");
+    assert.strictEqual(rowText(), undefined);
   });
   // A live tunnel wins over the flag, and a rate-limited tunnel reports the wait instead.
   withState(
     { at: 1, mode: "tunnel", hostIpFlaggedUntil: now + 3600, server: "nl-12", country: "NL", egressIp: "1.2.3.4" },
     () => {
-      assert.strictEqual(rowText(), "vpn tunnel nl-12 NL 1.2.3.4");
+      assert.strictEqual(rowText(), "vpn NL");
     },
   );
   withState({ at: Date.now(), mode: "direct", hostIpFlaggedUntil: now + 3600, allRateLimited: true, refreshIn: 42 }, () => {

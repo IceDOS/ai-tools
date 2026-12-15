@@ -107,7 +107,7 @@ export default function (pi: ExtensionAPI) {
     n > 0 && n < 1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
   // The model name owns the right end of the cost row, so the status row below keeps only
   // statuses. Same text pi's footer printed there: the id, the thinking level when the model
-  // reasons, and the provider in parentheses when more than one provider is available.
+  // reasons, and the provider in parentheses only when another provider serves the same id.
   const modelCell = (ctx: any): string => {
     const m = ctx?.model;
     if (!m?.id) return "";
@@ -119,7 +119,8 @@ export default function (pi: ExtensionAPI) {
       : m.id;
     let providers = 0;
     try {
-      providers = new Set((ctx?.modelRegistry?.getAvailable?.() ?? []).map((x: any) => x.provider)).size;
+      const same = (ctx?.modelRegistry?.getAvailable?.() ?? []).filter((x: any) => x.id === m.id);
+      providers = new Set(same.map((x: any) => x.provider)).size;
     } catch {
     }
     return dim(providers > 1 ? `(${m.provider}) ${name}` : name);
@@ -170,14 +171,12 @@ export default function (pi: ExtensionAPI) {
     }
     return totals;
   };
-  // Same shape as pi's own footer: ~ for anything under $HOME, the absolute path otherwise.
+  // The folder name only: the terminal title already carries the session, and the row is tight.
   const cwdLabel = (ctx: any): string => {
     const cwd = String(ctx.sessionManager?.getCwd?.() ?? process.cwd());
     const home = process.env.HOME || process.env.USERPROFILE;
-    if (!home) return cwd;
-    if (cwd === home) return "~";
-    const prefix = home.endsWith("/") ? home : `${home}/`;
-    return cwd.startsWith(prefix) ? `~${cwd.slice(home.length)}` : cwd;
+    if (home && cwd.replace(/\/+$/, "") === home.replace(/\/+$/, "")) return "~";
+    return cwd.replace(/\/+$/, "").split("/").pop() || "/";
   };
 
   // The endpoint reports the GO-plan quota of the key's account; the free

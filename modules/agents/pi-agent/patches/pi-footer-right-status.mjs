@@ -16,8 +16,14 @@ const BUNDLE =
 // The push truncates to the width, which the padded line already fills exactly.
 const BODY = `(() => {
         const pinned = new Set(String(process.env.PI_STATUS_RIGHT ?? "").split(",").map((key) => key.trim()).filter(Boolean));
+        // Default-state statuses say nothing: pi-clm's "live-context" ("clm 83.6k / 262.1k · r0") reads "84k/262k",
+        // and plain "rlm" goes when RLM mode is on by default.
+        const short = (key, s) =>
+          key === "live-context"
+            ? s.replace(/ · r0$/, "").replace(" · ", " • ").replace(/^clm (?=\\d)/, "").replace(" / ", "/").replace(/(\\d+\\.\\d+)k/g, (_, n) => Math.round(Number(n)) + "k")
+            : key === "pi-rlm" && s === "rlm" && process.env.PI_RLM_AUTOLOAD === "1" ? "" : s;
         const rows = Array.from(extensionStatuses.entries()).sort(([a], [b]) => a.localeCompare(b));
-        const text = (pin) => rows.filter(([key]) => pinned.has(key) === pin).map(([, status]) => sanitizeStatusText(status)).join(" ");
+        const text = (pin) => rows.filter(([key]) => pinned.has(key) === pin).map(([key, status]) => sanitizeStatusText(short(key, String(status ?? "")))).filter(Boolean).join(" " + theme.fg("dim", "•") + " ");
         const left = text(false);
         // Pinned statuses only: the model name is on the cost row above, not on this line.
         const right = text(true);

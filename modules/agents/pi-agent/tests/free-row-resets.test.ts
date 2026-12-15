@@ -21,7 +21,8 @@ const MODEL = {
   reasoning: true,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
-const PROVIDERS = [{ provider: "opencode-free" }, { provider: "anthropic" }];
+// Two providers, but only one serves this id, so the model cell needs no provider.
+const PROVIDERS = [{ provider: "opencode-free", id: "deepseek-v4.1-flash-free" }, { provider: "anthropic", id: "claude" }];
 const key = shared.keyOf(MODEL.provider, MODEL.id);
 const pool = shared.freePoolOf(MODEL.id);
 const RATE_LIMIT = { at: Date.now() - 60_000, retryAfter: 3 * 3600 };
@@ -165,7 +166,7 @@ test("a 429 after a served reply brings the countdown back", async () => {
 
 test("the model cell is pinned to the right edge of the cost row", async () => {
   const { raw } = await row({ free: { ...base, limited: false, resetAt: future } });
-  const model = "(opencode-free) deepseek-v4.1-flash-free • max";
+  const model = "deepseek-v4.1-flash-free • max";
   assert.equal(visibleWidth(raw), 214);
   assert.ok(strip(raw).endsWith(model), JSON.stringify(strip(raw)));
   // Pinned means a gap wide enough to reach the edge, not the three-space join the status row used.
@@ -179,7 +180,7 @@ test("cells read folder, reqs, token totals, split by the model's own dot", asyn
   });
   assert.match(
     line,
-    /^ \/tmp • reqs 252 • ↑23k ↓304 {2,}\(opencode-free\) deepseek-v4\.1-flash-free • max$/,
+    /^ tmp • reqs 252 • ↑23k ↓304 {2,}deepseek-v4\.1-flash-free • max$/,
     line,
   );
 });

@@ -1,9 +1,9 @@
-// The pi status line repeats what its two icons already say: "ponytail: " sits next to the pony
-// and the level word next to the level icon. Keep "○ 🐴 ⚡" so the row stays a few cells wide.
+// The pi status line repeats what its two icons already say, and at the default level it says
+// nothing new at all: show "○ 🐴 🌿" only off the default level, and never the words.
 import { readFileSync, writeFileSync } from "node:fs";
 
-const OLD = 'indicator + " 🐴 " + theme.fg("muted", "ponytail: ") + theme.fg("text", icon + " " + label)';
-const NEW = 'indicator + " 🐴 " + theme.fg("text", icon)';
+const OLD = 'c.ui.setStatus("ponytail", indicator + " 🐴 " + theme.fg("muted", "ponytail: ") + theme.fg("text", icon + " " + label))';
+const NEW = 'c.ui.setStatus("ponytail", currentMode === configuredDefaultMode ? undefined : indicator + " 🐴 " + theme.fg("text", icon))';
 
 const file = process.argv[2];
 if (!file) {

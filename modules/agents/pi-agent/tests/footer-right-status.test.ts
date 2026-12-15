@@ -31,7 +31,7 @@ const helpers = {
 };
 
 const STATUSES = new Map([
-  ["clm", "clm 238k"],
+  ["live-context", "clm 238k"],
   ["ponytail", "ponytail: FULL"],
   ["vpn", "vpn tunnel AD#35 AD 134.82.75.167"],
 ]);
@@ -78,7 +78,7 @@ test("pins the named status to the right edge in the ESM core and the bundle", a
       assert.ok(readFileSync(join(dir, file), "utf8").includes("PI_STATUS_RIGHT"), file);
       const line = await render(dir, file, "vpn", 60);
       assert.equal(line.length, 60, file);
-      assert.ok(line.startsWith("clm 238k ponytail: FULL"), `${file}: ${line}`);
+      assert.ok(line.startsWith("238k • ponytail: FULL"), `${file}: ${line}`);
       assert.ok(line.endsWith("vpn tunnel AD#35 AD 134.82.75.167"), `${file}: ${line}`);
       assert.ok(line.includes("    "), `${file}: the gap grows to push the row right`);
     }
@@ -97,23 +97,23 @@ test("leaves the model to the cost row instead of trailing the tunnel", async ()
       // on the cost footer's first row, so this row ends at the tunnel.
       const line = await render(dir, file, "vpn", 110, MODEL);
       assert.equal(line.length, 110, file);
-      assert.ok(line.startsWith("clm 238k ponytail: FULL"), `${file}: ${line}`);
+      assert.ok(line.startsWith("238k • ponytail: FULL"), `${file}: ${line}`);
       assert.ok(line.endsWith("vpn tunnel AD#35 AD 134.82.75.167"), `${file}: ${line}`);
       assert.ok(!line.includes("deepseek"), `${file}: ${line}`);
       const unpinned = await render(dir, file, undefined, 110, MODEL);
-      assert.equal(unpinned, "clm 238k ponytail: FULL vpn tunnel AD#35 AD 134.82.75.167", file);
+      assert.equal(unpinned, "238k • ponytail: FULL • vpn tunnel AD#35 AD 134.82.75.167", file);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("an unnamed status keeps the old single-space join", async () => {
+test("an unnamed status is split by the model row's dot", async () => {
   const dir = dist({ "bundle/chunks/c.js": BUNDLE });
   try {
     assert.equal(run(dir).status, 0);
     const line = await render(dir, "bundle/chunks/c.js", undefined, 60);
-    assert.equal(line, "clm 238k ponytail: FULL vpn tunnel AD#35 AD 134.82.75.167");
+    assert.equal(line, "238k • ponytail: FULL • vpn tunnel AD#35 AD 134.82.75.167");
     assert.equal(await render(dir, "bundle/chunks/c.js", "other", 60), line);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -173,6 +173,26 @@ test("fails when one file holds two bundled status lines", () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /2 bundled footer status lines/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("shortens clm and hides default rlm before joining", async () => {
+  const dir = dist({ "bundle/chunks/c.js": BUNDLE });
+  const prev = process.env.PI_RLM_AUTOLOAD;
+  try {
+    assert.equal(run(dir).status, 0);
+    const { statusLine } = await import(`${pathToFileURL(join(dir, "bundle/chunks/c.js")).href}?v=${Math.random()}`);
+    const line = (statuses: [string, string][]) => statusLine(new Map(statuses), 80, helpers) as string;
+    process.env.PI_RLM_AUTOLOAD = "1";
+    assert.equal(line([["live-context", "clm 83.6k / 262.1k · r0"], ["pi-rlm", "rlm"], ["relay", "⇄ f7286"]]), "84k/262k • ⇄ f7286");
+    assert.equal(line([["live-context", "clm 17k / 262.1k · r3"], ["pi-rlm", "rlm d1"]]), "17k/262k • r3 • rlm d1");
+    assert.equal(line([["live-context", "clm off · r0"]]), "clm off");
+    process.env.PI_RLM_AUTOLOAD = "0";
+    assert.equal(line([["pi-rlm", "rlm"]]), "rlm");
+  } finally {
+    if (prev === undefined) delete process.env.PI_RLM_AUTOLOAD;
+    else process.env.PI_RLM_AUTOLOAD = prev;
     rmSync(dir, { recursive: true, force: true });
   }
 });

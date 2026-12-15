@@ -30,7 +30,7 @@ in
           has = name: icedosLib.hasModule { inherit config repoUrl name; };
           cfg = config.icedos.ai-tools.skills.ponytail;
           # The pi status line names the plugin and spells out the level next to the icons that
-          # already say both, so patch-status.mjs keeps "○ 🐴 ⚡" and drops the words.
+          # already say both, so patch-status.mjs hides the status at the default level and drops the words.
           src = pkgs.applyPatches {
             name = "ponytail-source";
             src = pkgs.fetchFromGitHub {

@@ -32,12 +32,12 @@ export function rowText(): string | undefined {
   // refreshIn counts from the file's write time (ms); once it runs out the row shows the live mode again.
   const left = Math.ceil((s.refreshIn ?? 0) - (Date.now() / 1000 - (s.at ?? 0) / 1000));
   if (s.allRateLimited && left > 0) return `vpn all rate-limited${s.model ? ` for ${s.model}` : ""} (refresh in ${left}s)`;
+  // Healthy states stay short: the tunnel shows its country, plain direct shows nothing.
   if (s.mode === "tunnel") {
-    const where = [s.server, s.country].filter((part) => typeof part === "string" && part !== "").join(" ");
-    const ip = typeof s.egressIp === "string" && s.egressIp !== "" ? ` ${s.egressIp}` : "";
-    return `vpn tunnel${where ? ` ${where}` : ""}${ip}`;
+    const where = [s.country, s.server].find((part) => typeof part === "string" && part !== "");
+    return where ? `vpn ${where}` : "vpn";
   }
-  return hostIpFlagged(s) ? "vpn direct (host ip flagged)" : "vpn direct";
+  return hostIpFlagged(s) ? "vpn direct (host ip flagged)" : undefined;
 }
 
 // Warns once per sign-out, since every failed retry would otherwise repeat it.

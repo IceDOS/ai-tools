@@ -70,15 +70,14 @@ export default function (
   // Owed ids already nudged in this session, so a model that chooses not to answer cannot loop.
   let nudged: string[] = [];
 
-  // relay abc12 · g team,g1f9 · 2 peers: past two groups the rest are a count.
+  // ⇄ abc12@team,g1f9 +2 (id, groups, peers): past two groups the rest are a count.
   const status = () => {
     if (!relay || !lastCtx?.hasUI) return;
     const ids = relay.groupsOf(selfId);
     const shown = ids.map((gid) => relay.group(gid)?.name ?? gid);
     const label = shown.length > 2 ? `${shown[0]}+${shown.length - 1}` : shown.join(",");
     const peers = relay.members(selfId).filter((s) => s.id !== selfId).length;
-    const parts = [`relay ${selfId}`, ...(label ? [`g ${label}`] : []), ...(peers > 0 ? [`${peers} peer${peers === 1 ? "" : "s"}`] : [])];
-    lastCtx.ui.setStatus("relay", parts.join(" · "));
+    lastCtx.ui.setStatus("relay", `⇄ ${selfId}${label ? `@${label}` : ""}${peers > 0 ? ` +${peers}` : ""}`);
   };
 
   const call = (name: string, args: Record<string, unknown>) => {

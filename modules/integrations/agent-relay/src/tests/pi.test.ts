@@ -96,10 +96,10 @@ test("registers as pi and reports peers", async () => {
   assert.equal(t.me.kind, "pi");
   assert.equal(t.me.name, "planner");
   // No group yet at session_start; the next tool call refreshes the bar with the group and peers.
-  assert.equal(t.statuses.relay, `relay ${t.me.id}`);
+  assert.equal(t.statuses.relay, `⇄ ${t.me.id}`);
   const peers0 = await t.tools.relay_peers.execute("1", {});
   assert.match(peers0.content[0].text, /claude bbbb2/);
-  assert.equal(t.statuses.relay, `relay ${t.me.id} · g ${t.relay.get(t.me.id)!.groups![0]} · 1 peer`);
+  assert.equal(t.statuses.relay, `⇄ ${t.me.id}@${t.relay.get(t.me.id)!.groups![0]} +1`);
   const peers = await t.tools.relay_peers.execute("1", {});
   assert.match(peers.content[0].text, /claude bbbb2/);
   await t.fire("session_shutdown");
