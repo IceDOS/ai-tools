@@ -55,7 +55,7 @@ async function render(
   file: string,
   pinned: string | undefined,
   width: number,
-  model?: string,
+  extra?: Record<string, string>,
 ) {
   const previous = process.env.PI_STATUS_RIGHT;
   try {
@@ -63,7 +63,7 @@ async function render(
     else process.env.PI_STATUS_RIGHT = pinned;
     const url = `${pathToFileURL(join(dir, file)).href}?v=${Math.random()}`;
     const { statusLine } = await import(url);
-    return statusLine(STATUSES, width, helpers, model) as string;
+    return statusLine(new Map([...STATUSES, ...Object.entries(extra ?? {})]), width, helpers) as string;
   } finally {
     if (previous === undefined) delete process.env.PI_STATUS_RIGHT;
     else process.env.PI_STATUS_RIGHT = previous;
@@ -87,21 +87,27 @@ test("pins the named status to the right edge in the ESM core and the bundle", a
   }
 });
 
-test("leaves the model to the cost row instead of trailing the tunnel", async () => {
+test("pins the model before the tunnel, model first by key order", async () => {
   const dir = dist({ "modes/interactive/components/footer.js": ESM, "bundle/chunks/c.js": BUNDLE });
-  const MODEL = "(opencode-free) deepseek-v4.1-flash-free • max";
+  const model = { model: "deepseek-v4.1-flash-free • max" };
   try {
     assert.equal(run(dir).status, 0);
     for (const file of ["modes/interactive/components/footer.js", "bundle/chunks/c.js"]) {
-      // The patched status line is handed the model cell and must ignore it: the model is pinned
-      // on the cost footer's first row, so this row ends at the tunnel.
-      const line = await render(dir, file, "vpn", 110, MODEL);
+      // cost-footer sets the "model" status and names it in PI_STATUS_RIGHT, so the right edge
+      // reads model • tunnel and the stats row keeps only left-hand statuses.
+      const line = await render(dir, file, "model,vpn", 110, model);
       assert.equal(line.length, 110, file);
       assert.ok(line.startsWith("238k • ponytail: FULL"), `${file}: ${line}`);
-      assert.ok(line.endsWith("vpn tunnel AD#35 AD 134.82.75.167"), `${file}: ${line}`);
-      assert.ok(!line.includes("deepseek"), `${file}: ${line}`);
-      const unpinned = await render(dir, file, undefined, 110, MODEL);
-      assert.equal(unpinned, "238k • ponytail: FULL • vpn tunnel AD#35 AD 134.82.75.167", file);
+      assert.ok(
+        line.endsWith("deepseek-v4.1-flash-free • max • vpn tunnel AD#35 AD 134.82.75.167"),
+        `${file}: ${line}`,
+      );
+      const unpinned = await render(dir, file, undefined, 110, model);
+      assert.equal(
+        unpinned,
+        "238k • deepseek-v4.1-flash-free • max • ponytail: FULL • vpn tunnel AD#35 AD 134.82.75.167",
+        file,
+      );
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

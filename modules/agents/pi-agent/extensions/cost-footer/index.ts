@@ -95,27 +95,45 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
-  const sgr = (code: string, s: string) => `\x1b[${code}m${s}\x1b[0m`;
-  const dim = (s: string) => sgr("2", s);
-  const sev = (p: number) => (p >= 80 ? "31" : p >= 50 ? "33" : "32");
+  // Colours come from the live pi theme (a stylix base16 theme in this config), so the row
+  // follows the desktop palette instead of raw SGR codes. A context without a theme renders
+  // plain text.
+  let uiTheme: any = null;
+  const fg = (token: string, s: string) => (uiTheme?.fg ? uiTheme.fg(token, s) : s);
+  const dim = (s: string) => fg("dim", s);
+  const sev = (p: number) => (p >= 80 ? "error" : p >= 50 ? "warning" : "success");
+  // The model cell rides the right edge of pi's status row next to the vpn status, so
+  // PI_STATUS_RIGHT has to name it too; the footer patch sorts the pinned keys.
+  const pinRight = (key: string) => {
+    const keys = new Set(
+      String(process.env.PI_STATUS_RIGHT ?? "")
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean),
+    );
+    keys.add(key);
+    process.env.PI_STATUS_RIGHT = [...keys].join(",");
+  };
   const BAR_CELLS = 10;
   const bar = (p: number) => {
     const filled = Math.max(0, Math.min(BAR_CELLS, Math.round((p / 100) * BAR_CELLS)));
-    return sgr(sev(p), "▰".repeat(filled)) + dim("▱".repeat(BAR_CELLS - filled));
+    return fg(sev(p), "▰".repeat(filled)) + dim("▱".repeat(BAR_CELLS - filled));
   };
   const fmtCost = (n: number) =>
     n > 0 && n < 1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
-  // The model name owns the right end of the cost row, so the status row below keeps only
-  // statuses. Same text pi's footer printed there: the id, the thinking level when the model
-  // reasons, and the provider in parentheses only when another provider serves the same id.
-  const modelCell = (ctx: any): string => {
+  // The model name and thinking level own the right end of pi's status row, next to the vpn
+  // status. Same text pi's own footer printed there: the id, the level when the model reasons,
+  // and the provider in parentheses only when another provider serves the same id. The dot is
+  // the row's dim separator, so the cell reads as one more status.
+  const modelStatus = (ctx: any): string => {
     const m = ctx?.model;
     if (!m?.id) return "";
     const level = ctx?.thinkingLevel;
+    const dot = ` ${dim("•")} `;
     const name = m.reasoning
       ? level && level !== "off"
-        ? `${m.id} • ${level}`
-        : `${m.id} • thinking off`
+        ? `${m.id}${dot}${level}`
+        : `${m.id}${dot}thinking off`
       : m.id;
     let providers = 0;
     try {
@@ -123,7 +141,7 @@ export default function (pi: ExtensionAPI) {
       providers = new Set(same.map((x: any) => x.provider)).size;
     } catch {
     }
-    return dim(providers > 1 ? `(${m.provider}) ${name}` : name);
+    return providers > 1 ? `(${m.provider}) ${name}` : name;
   };
 
   const isFreeModel = (m: any) => {
@@ -329,10 +347,10 @@ export default function (pi: ExtensionAPI) {
       if (!w) return `${label} ${dim("…")}`;
       const alert = w.status !== "ok" ? dim("!") : "";
       const ends = endsIn(state, key);
-      const pct = sgr(sev(w.percent), `${String(Math.round(w.percent)).padStart(3)}%`);
+      const pct = fg(sev(w.percent), `${String(Math.round(w.percent)).padStart(3)}%`);
       const endsCell =
         w.status === "rate-limited"
-          ? sgr("31", "limited").padEnd(11)
+          ? fg("error", "limited").padEnd(11)
           : ends
             ? `ends ${ends}`.padEnd(11)
             : " ".repeat(11);
@@ -353,7 +371,7 @@ export default function (pi: ExtensionAPI) {
     // would otherwise count down while the server answers requests fine.
     if (f.limited) {
       const ms = f.resetAt ? f.resetAt - Date.now() : null;
-      parts.push(sgr("31", ms != null ? `resets ${fmtDur(ms) ?? "soon"}` : "limited"));
+      parts.push(fg("error", ms != null ? `resets ${fmtDur(ms) ?? "soon"}` : "limited"));
     }
     return parts.join(" ");
   };
@@ -369,7 +387,11 @@ export default function (pi: ExtensionAPI) {
     // are the answer, so it leads with the bolt. A free model has no figure to
     // state either and the request row already names what it is, so it leads with
     // nothing; a priced model leads with the bold figure alone.
-    const parts = p ? [sgr("33", "⚡")] : free ? [] : [sgr("1", fmtCost(cost))];
+    const parts = p
+      ? [fg("warning", "⚡")]
+      : free
+        ? []
+        : [uiTheme?.bold ? uiTheme.bold(fmtCost(cost)) : fmtCost(cost)];
     if (p) {
       if (p.sampling) parts.push(`${p.watts.toFixed(0)}W`);
       if (p.windows.length) {
@@ -393,13 +415,17 @@ export default function (pi: ExtensionAPI) {
   const refresh = (ctx: any) => {
     if (!ctx.hasUI) return;
     lastCtx = ctx;
+    uiTheme = ctx?.ui?.theme ?? null;
+    // The model cell shows even with the meter off, so it is set before that branch.
+    const model = modelStatus(ctx);
+    ctx.ui.setStatus?.("model", model || undefined);
+    if (model) pinRight("model");
     if (!enabled) {
       // Release the claim too: leaving it held would keep accruing joules for a
       // meter the user has switched off.
       power.drain();
-      // The model name lives on this widget's first row, so keep that row when the meter is off
-      // rather than dropping the only place the model is shown.
-      ctx.ui.setWidget("cost", () => new WidgetRows([""], modelCell(ctx)), { placement: "belowEditor" });
+      // The model name is a status now, so the meter being off leaves no row to keep.
+      ctx.ui.setWidget("cost", undefined);
       if (currentKey) {
         removeHeartbeat(currentKey);
         currentKey = null;
@@ -510,11 +536,10 @@ export default function (pi: ExtensionAPI) {
       .filter(Boolean)
       .join(` ${dim("•")} `);
     lines.unshift(row);
-    // Rows start at column 0 like pi's status row below them. The model cell is pinned to
-    // the right edge of the first row, where the usage cells leave room for it.
+    // Rows start at column 0 like pi's status row below them, which carries the model cell.
     ctx.ui.setWidget(
       "cost",
-      () => new WidgetRows(lines.filter((l) => l !== ""), modelCell(ctx)),
+      () => new WidgetRows(lines.filter((l) => l !== "")),
       { placement: "belowEditor" },
     );
   };

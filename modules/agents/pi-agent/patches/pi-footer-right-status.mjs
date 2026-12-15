@@ -1,8 +1,8 @@
 // Pins the statuses named in PI_STATUS_RIGHT (comma-separated keys) to the right edge of
-// pi's footer status line, so a row like "vpn tunnel ..." lines up instead of trailing the last
-// left-hand status. The model cell is not part of this row: the cost footer pins it to the
-// right edge of its own first row (extensions/widget-rows.ts), which leaves the stats row empty
-// (pi-footer-stats.mjs).
+// pi's footer status line, so a row like "deepseek-v4.1-flash-free • max • vpn tunnel ..." lines
+// up instead of trailing the last left-hand status. The cost footer sets the "model" status and
+// names it here (extensions/cost-footer), so the model rides this row rather than a widget row
+// of its own.
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -20,12 +20,12 @@ const BODY = `(() => {
         // and plain "rlm" goes when RLM mode is on by default.
         const short = (key, s) =>
           key === "live-context"
-            ? s.replace(/ · r0$/, "").replace(" · ", " • ").replace(/^clm (?=\\d)/, "").replace(" / ", "/").replace(/(\\d+\\.\\d+)k/g, (_, n) => Math.round(Number(n)) + "k")
+            ? s.replace(/ · r0$/, "").replace(" · ", " " + theme.fg("dim", "•") + " ").replace(/^clm (?=\\d)/, "").replace(" / ", "/").replace(/(\\d+\\.\\d+)k/g, (_, n) => Math.round(Number(n)) + "k")
             : key === "pi-rlm" && s === "rlm" && process.env.PI_RLM_AUTOLOAD === "1" ? "" : s;
         const rows = Array.from(extensionStatuses.entries()).sort(([a], [b]) => a.localeCompare(b));
         const text = (pin) => rows.filter(([key]) => pinned.has(key) === pin).map(([key, status]) => sanitizeStatusText(short(key, String(status ?? "")))).filter(Boolean).join(" " + theme.fg("dim", "•") + " ");
         const left = text(false);
-        // Pinned statuses only: the model name is on the cost row above, not on this line.
+        // Pinned statuses only, in key order: the model cell, then the tunnel.
         const right = text(true);
         const gap = width - visibleWidth(left) - visibleWidth(right);
         return right && left && gap >= 1 ? left + " ".repeat(gap) + right : [left, right].filter(Boolean).join(" ");

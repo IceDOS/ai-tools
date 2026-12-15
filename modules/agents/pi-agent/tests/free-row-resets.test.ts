@@ -40,6 +40,7 @@ async function row(opts: {
   usage?: { input: number; output: number };
 }) {
   let widget: any;
+  const statuses: Record<string, string | undefined> = {};
   const h: Record<string, Function> = {};
   costFooter({ on: (n: string, f: Function) => { h[n] = f; }, registerCommand: () => {} } as any);
   const entries = [
@@ -61,7 +62,13 @@ async function row(opts: {
       getEntries: () => entries,
       getCwd: () => "/tmp",
     },
-    ui: { setWidget: (_id: string, c: any) => { widget = c; }, notify: () => {} },
+    ui: {
+      setWidget: (_id: string, c: any) => { widget = c; },
+      setStatus: (k: string, v: string | undefined) => { statuses[k] = v; },
+      // Stands in for pi's theme, so a token shows up as SGR the strip() below removes.
+      theme: { fg: (token: string, s: string) => `\u001b[3${token === "dim" ? 2 : 1}m${s}\u001b[0m`, bold: (s: string) => s },
+      notify: () => {},
+    },
     isIdle: () => true,
   };
   await h.session_start({}, ctx);
@@ -99,9 +106,10 @@ async function row(opts: {
   if (opts.late429) await h.session_start({}, ctx);
   const raw = widget().render(214)[0];
   const line = strip(raw).trimEnd();
+  const pinned = String(process.env.PI_STATUS_RIGHT ?? "").split(",");
   // The sampler interval would keep node alive after the last test.
   await h.session_shutdown({}, ctx);
-  return { line, raw, rateLimitFile: existsSync(rtf) };
+  return { line, raw, rateLimitFile: existsSync(rtf), statuses, pinned };
 }
 
 const base = { pool, cache: 252, since: 0, ip: "134.82.75.167", fetchedAt: Date.now() };
@@ -164,23 +172,21 @@ test("a 429 after a served reply brings the countdown back", async () => {
   assert.equal(rateLimitFile, true);
 });
 
-test("the model cell is pinned to the right edge of the cost row", async () => {
-  const { raw } = await row({ free: { ...base, limited: false, resetAt: future } });
+test("the model cell is a status pinned next to the tunnel, not a row of its own", async () => {
+  const { raw, statuses, pinned } = await row({ free: { ...base, limited: false, resetAt: future } });
   const model = "deepseek-v4.1-flash-free • max";
   assert.equal(visibleWidth(raw), 214);
-  assert.ok(strip(raw).endsWith(model), JSON.stringify(strip(raw)));
-  // Pinned means a gap wide enough to reach the edge, not the three-space join the status row used.
-  assert.ok(strip(raw).includes(`  ${model}`), JSON.stringify(strip(raw)));
+  // The status carries the id, the row's dim dot and the level; the footer patch pins it right.
+  assert.equal(strip(statuses.model ?? ""), model);
+  assert.ok(String(statuses.model).includes("\u001b["), "the dot is themed, not plain text");
+  assert.ok(pinned.includes("model"), String(pinned));
+  assert.ok(!strip(raw).includes("deepseek"), strip(raw));
 });
 
-test("cells read folder, reqs, token totals, split by the model's own dot", async () => {
+test("cells read folder, reqs, token totals, and the row ends at the last cell", async () => {
   const { line } = await row({
     free: { ...base, limited: false, resetAt: future },
     usage: { input: 23000, output: 304 },
   });
-  assert.match(
-    line,
-    /^tmp • reqs 252 • ↑23k ↓304 {2,}deepseek-v4\.1-flash-free • max$/,
-    line,
-  );
+  assert.equal(line, "tmp • reqs 252 • ↑23k ↓304", line);
 });

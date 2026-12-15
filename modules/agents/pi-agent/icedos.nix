@@ -977,9 +977,96 @@
                   // lib.optionalAttrs (piPackages != [ ]) {
                     packages = piPackages;
                     npmCommand = [ "${npmWrapper}/bin/npm" ];
-                  };
+                  }
+                  // lib.optionalAttrs (piTheme != null) { theme = "stylix"; };
 
                 settingsSeed = pkgs.writeText "pi-agent-settings.json" (builtins.toJSON seedSettings);
+
+                # pi's own palette, so a stylix desktop keeps one set of colours: dark.json is the
+                # base (it carries every required token) and the base16 slots override the ones the
+                # footer, markdown and syntax highlighting use. A pi bump that moves dark.json
+                # skips the theme rather than failing the build.
+                piThemeFile = "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo/dist/modes/interactive/theme/dark.json";
+                stylixPalette =
+                  if (config.stylix.enable or false) && config.lib ? stylix then
+                    lib.genAttrs (map (n: "base0${n}") (lib.stringToCharacters "0123456789ABCDEF")) (
+                      n: "#${config.lib.stylix.colors.${n}}"
+                    )
+                  else
+                    null;
+                tokenSlots = {
+                  accent = "base0D";
+                  border = "base04";
+                  borderAccent = "base0D";
+                  borderMuted = "base03";
+                  success = "base0B";
+                  error = "base08";
+                  warning = "base0A";
+                  muted = "base04";
+                  dim = "base04";
+                  text = "base06";
+                  thinkingText = "base04";
+                  selectedBg = "base02";
+                  searchMatchBg = "base0A";
+                  searchMatchText = "base00";
+                  scrollbarTrack = "base02";
+                  scrollbarThumb = "base04";
+                  userMessageBg = "base01";
+                  userMessageText = "base06";
+                  customMessageBg = "base01";
+                  customMessageText = "base06";
+                  customMessageLabel = "base0D";
+                  toolPendingBg = "base01";
+                  toolSuccessBg = "base01";
+                  toolErrorBg = "base01";
+                  toolTitle = "base06";
+                  toolOutput = "base04";
+                  mdHeading = "base0A";
+                  mdLink = "base0D";
+                  mdLinkUrl = "base0C";
+                  mdCode = "base0E";
+                  mdCodeBlock = "base0B";
+                  mdCodeBlockBorder = "base03";
+                  mdQuote = "base04";
+                  mdQuoteBorder = "base03";
+                  mdHr = "base03";
+                  mdListBullet = "base0D";
+                  toolDiffAdded = "base0B";
+                  toolDiffRemoved = "base08";
+                  toolDiffContext = "base04";
+                  syntaxComment = "base04";
+                  syntaxKeyword = "base0E";
+                  syntaxFunction = "base0D";
+                  syntaxVariable = "base06";
+                  syntaxString = "base0B";
+                  syntaxNumber = "base09";
+                  syntaxType = "base0A";
+                  syntaxOperator = "base0C";
+                  syntaxPunctuation = "base04";
+                  thinkingOff = "base04";
+                  thinkingMinimal = "base04";
+                  thinkingLow = "base0C";
+                  thinkingMedium = "base0A";
+                  thinkingHigh = "base09";
+                  thinkingXhigh = "base08";
+                  thinkingMax = "base08";
+                  bashMode = "base0A";
+                };
+                piTheme =
+                  if stylixPalette == null || !(builtins.pathExists piThemeFile) then
+                    null
+                  else
+                    let
+                      base = builtins.fromJSON (builtins.readFile piThemeFile);
+                    in
+                    base
+                    // {
+                      name = "stylix";
+                      appearance = config.stylix.polarity;
+                      colors = lib.mapAttrs (
+                        token: value: if tokenSlots ? ${token} then stylixPalette.${tokenSlots.${token}} else value
+                      ) base.colors;
+                    };
               in
               {
                 options.icedos.managed-settings.pi-agent = icedosLib.mkAttrsOption {
@@ -1014,6 +1101,9 @@
                     }
                     (lib.mkIf (rulesText != "") {
                       "${relDataDir}/APPEND_SYSTEM.md".text = rulesText;
+                    })
+                    (lib.mkIf (piTheme != null) {
+                      "${relDataDir}/themes/stylix.json".text = builtins.toJSON piTheme;
                     })
                   ];
 
