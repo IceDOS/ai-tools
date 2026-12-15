@@ -533,6 +533,13 @@
               name = "todo-reminder.ts";
               path = ./extensions/todo-reminder.ts;
             }
+            # Inert unless the Zed agent bridge launched this pi.
+            ++ [
+              {
+                name = "zed-bridge.ts";
+                path = ./extensions/zed-bridge.ts;
+              }
+            ]
             ++ lib.optional (rlm.enable && rlm.childViewer) {
               name = "rlm-children.ts";
               path = ./extensions/rlm-children.ts;
