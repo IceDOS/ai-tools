@@ -39,8 +39,15 @@ def clip(text, max_chars=MAX_CHARS):
     return f"{(cut[:space] if space > max_chars / 2 else cut).rstrip()}…"
 
 
+# A model that answers the title request with tool-call markup instead of a title is skipped
+# line by line: the first plain line wins, and an all-markup reply yields no title, so the
+# caller moves on to the next model.
+MARKUP = re.compile(r"</?(?:tool_call|tool_use|tool_response|function_call|arg_key|arg_value|think)\b"
+                    r"|</?(?:function|parameter)[\s=>]", re.IGNORECASE)
+
+
 def normalize_topic(raw):
-    line = next((part for part in raw.split("\n") if part.strip()), None)
+    line = next((part for part in raw.split("\n") if part.strip() and not MARKUP.search(part)), None)
     if not line:
         return None
     text = re.sub(r"^[\s\"'`#*_-]+", "", line)

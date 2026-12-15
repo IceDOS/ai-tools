@@ -88,6 +88,29 @@ class TestTitles(Base):
         self.assertLessEqual(len(long), 80)
         self.assertTrue(long.endswith("…"))
 
+    def test_tool_call_markup_is_not_a_title(self):
+        # Shapes a free model really answered the title request with (a relay_rename call, a
+        # shell call): markup must never become the title.
+        shapes = [
+            "<tool_call>relay_rename IniFix</arg_value></tool_call><tool_call>shell<arg_key>"
+            "<tool_call>shell</arg_value></tool_call>",
+            "<tool_call>exec<arg_key>bash<arg_key>command</arg_key>"
+            "<arg_value>ls / ; echo ---</arg_value></tool_call>",
+            "<tool_call>bash<arg_key>command</arg_key><arg_value>pwd; ls -la</arg_value></tool_call>",
+        ]
+        for shape in shapes:
+            self.assertIsNone(at.normalize_topic(shape), shape)
+        self.assertEqual(at.normalize_topic("\n\n" + shapes[2] + "\nFix the ini save"), "Fix the ini save")
+        self.assertEqual(at.normalize_topic("Fix <div> layout"), "Fix <div> layout")
+
+    def test_markup_reply_falls_through_to_next_model(self):
+        title = self.run_with({
+            "alpha": (0, "<tool_call>bash<arg_key>command</arg_key></tool_call>\n", ""),
+            "beta": (0, "Markup Guard", ""),
+        })
+        self.assertEqual(title, "Markup Guard")
+        self.assertEqual(self.models(), ["alpha", "beta"])
+
     def test_pi_command(self):
         title = self.run_with({"alpha": (0, "Fix wifi resume crash\n", "")}, current="Old title")
         self.assertEqual(title, "Fix wifi resume crash")

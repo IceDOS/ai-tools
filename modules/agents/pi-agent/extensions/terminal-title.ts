@@ -44,8 +44,13 @@ function clip(text: string, max = MAX_CHARS): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
+// A model that answers the title request with tool-call markup instead of a title is skipped
+// line by line: the first plain line wins, and an all-markup reply yields no title, so the
+// caller moves on to the next model.
+const MARKUP = /<\/?(?:tool_call|tool_use|tool_response|function_call|arg_key|arg_value|think)\b|<\/?(?:function|parameter)[\s=>]/i;
+
 function normalizeTopic(raw: string): string | undefined {
-  const line = raw.split("\n").find((l) => l.trim());
+  const line = raw.split("\n").find((l) => l.trim() && !MARKUP.test(l));
   if (!line) return undefined;
   const text = line
     .replace(/^[\s"'`#*_-]+/, "")

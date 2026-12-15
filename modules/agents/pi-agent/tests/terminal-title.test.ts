@@ -18,6 +18,19 @@ test("normalizeTopic keeps the first line as a bare title", () => {
   assert.equal(lib.normalizeTopic("---"), undefined);
 });
 
+test("normalizeTopic drops tool-call markup and takes the first plain line", () => {
+  // Shapes a free model really answered the title request with (a relay_rename call, a shell
+  // call): markup must never become the title.
+  const shapes = [
+    "<tool_call>relay_rename IniFix</arg_value></tool_call><tool_call>shell<arg_key><tool_call>shell</arg_value></tool_call>",
+    "<tool_call>exec<arg_key>bash<arg_key>command</arg_key><arg_value>ls / ; echo ---</arg_value></tool_call>",
+    "<tool_call>bash<arg_key>command</arg_key><arg_value>pwd; ls -la</arg_value></tool_call>",
+  ];
+  for (const shape of shapes) assert.equal(lib.normalizeTopic(shape), undefined, shape);
+  assert.equal(lib.normalizeTopic(`\n\n${shapes[2]}\nFix the ini save`), "Fix the ini save");
+  assert.equal(lib.normalizeTopic("Fix <div> layout"), "Fix <div> layout", "a plain title keeps its tags");
+});
+
 const model = (provider: string, id: string, input: number, output: number) => ({
   provider,
   id,
@@ -615,6 +628,21 @@ test("on opencode-free a failing model moves to the next in the catalog", async 
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(streamed.map((m) => m.id), ["iceman-free"]);
   assert.equal(titles.at(-1), "◍ Rotated Title");
+});
+
+test("on opencode-free a markup reply moves to the next model", async () => {
+  const chat = model("opencode-free", "big-pickle", 0, 0);
+  const next = model("opencode-free", "iceman-free", 0, 0);
+  const { emit, streamed, titles } = harness({
+    models: [chat, next],
+    model: model("zen", "paid-model", 1, 1),
+    replies: ["<tool_call>bash<arg_key>command</arg_key><arg_value>ls</arg_value></tool_call>", "Markup Guard"],
+  });
+  emit("session_start", { reason: "startup" });
+  emit("before_agent_start", { messageType: "user", prompt: "please fix the terminal title" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(streamed.map((m) => m.id), ["big-pickle", "iceman-free"]);
+  assert.equal(titles.at(-1), "◍ Markup Guard");
 });
 
 test("without an override a failed call keeps the title the session already has", async () => {
