@@ -68,6 +68,24 @@ class TranscriptTitleTest(unittest.TestCase):
         self.assertEqual(tool_timer.transcript_title(self.transcript, state), "New")
 
 
+class RelayIdTest(unittest.TestCase):
+    def test_the_record_of_the_agent_pid_or_its_child_names_the_title(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "sessions").mkdir()
+            (Path(root) / "sessions/49bcd.json").write_text(json.dumps({"id": "49bcd", "pid": 4242}))
+            (Path(root) / "sessions/broken.json").write_text("{")
+            with patch.object(terminal_title, "RELAY_ROOT", Path(root)), \
+                 patch.object(terminal_title, "proc_stat", lambda pid: ("x", 777) if pid == 4242 else None):
+                self.assertEqual(terminal_title.relay_id(4242), "49bcd")
+                self.assertEqual(terminal_title.relay_id(777), "49bcd")
+                self.assertEqual(terminal_title.relay_id(5), "")
+        self.assertEqual(
+            terminal_title.compose_title("✻", terminal_title.with_relay("Fix it", "49bcd"), "⏱ Bash 2s"),
+            "✻ 49bcd · Fix it · ⏱ Bash 2s",
+        )
+        self.assertEqual(terminal_title.with_relay("Fix it", ""), "Fix it")
+
+
 class HookTest(unittest.TestCase):
     TTY = "/dev/pts/99"
 

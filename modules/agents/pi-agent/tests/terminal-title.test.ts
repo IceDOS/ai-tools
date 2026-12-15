@@ -658,3 +658,20 @@ test("a failed title is not retried for the same prompt, but a new prompt tries 
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(streamed.length, 2, "a new turn gets its own attempt");
 });
+
+test("relayId finds this pid's relay record and withRelay prefixes it", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const root = mkdtempSync("/tmp/pi-relay-");
+  try {
+    mkdirSync(`${root}/sessions`);
+    writeFileSync(`${root}/sessions/aaaaa.json`, JSON.stringify({ id: "aaaaa", pid: 1 }));
+    writeFileSync(`${root}/sessions/b1c2d.json`, JSON.stringify({ id: "b1c2d", pid: 4242 }));
+    assert.equal(lib.relayId(4242, root), "b1c2d");
+    assert.equal(lib.relayId(999, root), "");
+    assert.equal(lib.relayId(4242, `${root}/missing`), "");
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+  assert.equal(lib.compose("◍", lib.withRelay("pi", "b1c2d"), "⏱ bash 1.2s"), "◍ b1c2d · pi · ⏱ bash 1.2s");
+  assert.equal(lib.withRelay("pi", ""), "pi");
+});

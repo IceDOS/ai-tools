@@ -116,6 +116,7 @@ class TestTerminalTitle(unittest.TestCase):
         tty.touch()
         self.tty = str(tty)
         self.patch("STATE_DIR", self.state_dir)
+        self.patch("RELAY_ROOT", self.state_dir / "relay")
         # the ticker reads the tool call the hook recorded from the same runtime dir
         tools = mock.patch("tool_state.STATE_DIR", self.state_dir)
         self.addCleanup(tools.stop)
@@ -391,6 +392,7 @@ def _tick_once(state, alive=3):
     tty = Path(tmp.name) / "tty"
     tty.touch()
     with mock.patch.object(terminal_title, "STATE_DIR", Path(tmp.name) / "state"), \
+         mock.patch.object(terminal_title, "RELAY_ROOT", Path(tmp.name) / "relay"), \
          mock.patch.object(terminal_title, "time", FakeTime(BASE)), \
          mock.patch.object(terminal_title, "emit", mock.Mock()) as emit, \
          mock.patch.object(terminal_title, "proc_stat", mock.Mock(side_effect=[("agy", 1)] * alive + [None] * 5)):

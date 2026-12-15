@@ -166,6 +166,10 @@ export function composeTitle(
   return `${prefix}${clipped}${suffix}`.trim();
 }
 
+export function withRelay(title: string, relayId?: string): string {
+  return relayId ? `${relayId} · ${title}` : title;
+}
+
 // Status row from the VPN rotation service's state file, as pi's vpn-row shows it.
 export function composeVpnRow(s: any, nowSec: number): string | undefined {
   if (!s || typeof s !== "object") return undefined;
@@ -258,6 +262,15 @@ const relayAlive = (pid: number): boolean => {
   }
 };
 
+// The relay ID agent-relay recorded for an opencode session, "" before its first model request.
+export function readRelayId(root: string, sessionID: string): string {
+  try {
+    return String(JSON.parse(readFileSync(`${root}/opencode/roots/${sessionID}.json`, "utf8")).relayId || "");
+  } catch {
+    return "";
+  }
+}
+
 // agent-relay keeps the caller's ID in opencode/roots/<session>.json and its group in sessions/<id>.json.
 export function readRelayState(
   root: string,
@@ -265,12 +278,7 @@ export function readRelayState(
   alive: (pid: number) => boolean = relayAlive,
   stateDir?: string,
 ): RelayState | undefined {
-  let id = "";
-  try {
-    id = String(JSON.parse(readFileSync(`${root}/opencode/roots/${sessionID}.json`, "utf8")).relayId || "");
-  } catch {
-    return undefined;
-  }
+  const id = readRelayId(root, sessionID);
   if (!id) return undefined;
   const records: any[] = [];
   try {

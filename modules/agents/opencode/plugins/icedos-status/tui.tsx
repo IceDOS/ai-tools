@@ -18,8 +18,10 @@ import {
   getOldestRunningTool,
   parseRlmChildrenRow,
   readChildLogSample,
+  readRelayId,
   readRelayState,
   pickGlyph,
+  withRelay,
   recordToolName,
   startTool,
   updateToolProgress,
@@ -73,13 +75,22 @@ export default Plugin.define({
     cleanups.push(context.data.on("session.execution.failed", onExecutionEnd));
     cleanups.push(context.data.on("session.execution.interrupted", onExecutionEnd));
 
+    const relayRoot = process.env.AGENT_RELAY_ROOT || `${process.env.XDG_RUNTIME_DIR || "/tmp"}/agent-relay`;
+
     // 1. Terminal Title
     if (enableTerminalTitle) {
       let lastTitle = "";
       let tickCount = 0;
+      let relaySession: string | undefined;
+      let relayId = "";
       const updateTitle = () => {
         const route = context.ui.router.current();
         const sessionID = route.type === "session" ? route.sessionID : undefined;
+        // Re-read every 2s (8 ticks): the ID appears on the session's first model request.
+        if (sessionID !== relaySession || tickCount % 8 === 0) {
+          relaySession = sessionID;
+          relayId = sessionID ? readRelayId(relayRoot, sessionID) : "";
+        }
         const session = sessionID ? context.data.session.get(sessionID) : undefined;
         const oldest = sessionID ? getOldestRunningTool(tracker, sessionID) : undefined;
         const isRunning = sessionID
@@ -92,7 +103,7 @@ export default Plugin.define({
         const timer = oldest ? composeToolTimer(oldest.tool, Date.now() - oldest.start) : undefined;
         const nextTitle = composeTitle(
           glyph,
-          route.type === "home" ? DEFAULT_FALLBACK_TITLE : titleText,
+          withRelay(route.type === "home" ? DEFAULT_FALLBACK_TITLE : titleText, relayId),
           DEFAULT_FALLBACK_TITLE,
           timer,
         );
@@ -214,7 +225,6 @@ export default Plugin.define({
     }
 
     // 5. Relay row; agent-relay writes the ID per session on the first model request.
-    const relayRoot = process.env.AGENT_RELAY_ROOT || `${process.env.XDG_RUNTIME_DIR || "/tmp"}/agent-relay`;
     // Group names live in the state dir, which is not under the runtime root.
     const relayStateDir =
       process.env.AGENT_RELAY_STATE ||

@@ -1,5 +1,7 @@
 // Terminal title: "<glyph> <title>", an idle glyph and a working spinner, like Claude Code.
 
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { composeToolTimer } from "./tool-format.ts";
 
@@ -138,9 +140,35 @@ function compose(glyph: string, title: string, timer?: string): string {
   return `${prefix}${text}${suffix}`.trim();
 }
 
+const RELAY_MS = 2000;
+const relayRoot = () =>
+  process.env.AGENT_RELAY_ROOT ||
+  join(process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.() ?? 0}`, "agent-relay");
+
+// agent-relay registers pi with its own pid, in <root>/sessions/<id>.json.
+function relayId(pid = process.pid, root = relayRoot()): string {
+  let files: string[];
+  try {
+    files = readdirSync(join(root, "sessions")).filter((f) => f.endsWith(".json"));
+  } catch {
+    return "";
+  }
+  for (const file of files) {
+    try {
+      const rec = JSON.parse(readFileSync(join(root, "sessions", file), "utf8"));
+      if (rec?.pid === pid && rec.id) return String(rec.id);
+    } catch {}
+  }
+  return "";
+}
+
+const withRelay = (title: string, id: string) => (id ? `${id} · ${title}` : title);
+
 export const lib = {
   clip,
   compose,
+  relayId,
+  withRelay,
   config,
   firstUserPrompt,
   modelRef,
@@ -171,6 +199,21 @@ export default function terminalTitle(pi: ExtensionAPI) {
   // The spinner needs a timer; an idle title only changes on events.
   let timer: ReturnType<typeof setInterval> | undefined;
   let shown: string | undefined;
+  let relay = "";
+  let relayRetry: ReturnType<typeof setTimeout> | undefined;
+  // The relay may register after this session_start, so retry until the ID shows up.
+  function lookupRelay() {
+    clearTimeout(relayRetry);
+    const next = relayId();
+    if (next !== relay) {
+      relay = next;
+      render();
+    }
+    if (!next) {
+      relayRetry = setTimeout(lookupRelay, RELAY_MS);
+      relayRetry.unref?.();
+    }
+  }
 
   const working = () => running && prompts === 0;
 
@@ -209,7 +252,7 @@ export default function terminalTitle(pi: ExtensionAPI) {
     if (!ctx || ctx.mode !== "tui") return;
     const frame = working() ? (WORKING[tick % WORKING.length] || IDLE) : IDLE;
     const timerText = working() ? activeTimer() : undefined;
-    const next = compose(frame, title(), timerText);
+    const next = compose(frame, withRelay(title(), relay), timerText);
     if (next === shown) return;
     try {
       ctx.ui.setTitle(next);
@@ -315,6 +358,7 @@ export default function terminalTitle(pi: ExtensionAPI) {
     }
     turnPrompt = firstPrompt;
     sync();
+    lookupRelay();
     // The resumed title is the old prompt, so it gets the same topic call as a first turn.
     if (ctx.mode === "tui" && firstPrompt) titleTopic(firstPrompt, titleModels());
   });
@@ -329,6 +373,7 @@ export default function terminalTitle(pi: ExtensionAPI) {
     running = true;
     tick = 0;
     sync();
+    lookupRelay();
   });
 
   pi.on("agent_settled", (_event, context) => {
@@ -386,6 +431,7 @@ export default function terminalTitle(pi: ExtensionAPI) {
     stopTimer();
     generation++;
     if (event.reason !== "quit") return;
+    clearTimeout(relayRetry);
     try {
       ctx?.ui?.setTitle("");
       shown = "";

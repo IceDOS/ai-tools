@@ -29,6 +29,7 @@ import {
   clipTitle,
   pickGlyph,
   composeTitle,
+  withRelay,
   composeRlmRow,
   parseChildLog,
   parseRlmChildrenRow,
@@ -447,4 +448,9 @@ test("readRelayState reads the relay id, group and live peers from agent-relay f
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("withRelay puts the relay ID between the glyph and the title", () => {
+  assert.equal(composeTitle("▲", withRelay("My Session", "49bcd"), "OpenCode", "⏱ bash 2s"), "▲ 49bcd · My Session · ⏱ bash 2s");
+  assert.equal(withRelay("My Session", ""), "My Session");
 });

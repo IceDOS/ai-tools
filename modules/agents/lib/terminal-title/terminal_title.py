@@ -22,6 +22,10 @@ FALLBACK = "Antigravity"
 SUMMARIES = Path.home() / ".gemini/antigravity-cli/conversation_summaries.db"
 STATE_DIR = tool_state.STATE_DIR
 DEFAULT_PROCESS_NAMES = ["agy"]
+RELAY_ROOT = Path(
+    os.environ.get("AGENT_RELAY_ROOT")
+    or Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "agent-relay"
+)
 
 
 def format_duration(seconds, always_seconds=False):
@@ -103,6 +107,30 @@ def is_agy(pid):
 
 def find_agy():
     return find_agent(["agy"])
+
+
+def relay_id(agent_pid):
+    try:
+        files = list((RELAY_ROOT / "sessions").glob("*.json"))
+    except OSError:
+        return ""
+    for file in files:
+        try:
+            rec = json.loads(file.read_text())
+        except (OSError, ValueError):
+            continue
+        pid = rec.get("pid") if isinstance(rec, dict) else None
+        # agy registers from its hooks, so its record may hold a descendant of the agent pid.
+        while isinstance(pid, int) and pid > 1:
+            if pid == agent_pid:
+                return str(rec.get("id") or "")
+            stat = proc_stat(pid)
+            pid = stat[1] if stat else 0
+    return ""
+
+
+def with_relay(title, rid):
+    return f"{rid} · {title}" if rid else title
 
 
 def tty_path(agent_pid):
@@ -229,7 +257,7 @@ def tick(tty):
     if lock is None:
         os.close(fd)
         return
-    frame, text, shown, seen, refresh_at = 0, "", None, None, 0.0
+    frame, text, rid, shown, seen, refresh_at = 0, "", "", None, None, 0.0
     counter = tool_state.ChildrenCounter(tool_state.rlm_data_dir())
     while True:
         state = load(tty)
@@ -245,6 +273,7 @@ def tick(tty):
             if state != seen:
                 shown = None  # a hook may have cleared the title (SessionEnd on /resume), so send it again
             text, seen, refresh_at = title_text(state, fallback=state.get("fallback")), state, now + TITLE_REFRESH
+            rid = relay_id(pid)
         timer = tool_timer(state.get("conversation"))
         children = children_text(counter, state)
         if children:
@@ -256,7 +285,7 @@ def tick(tty):
         idle = state.get("idle_glyph") or IDLE_GLYPH
         glyph = frames[frame % len(frames)] if working else idle
         suffix = timer if working else ""
-        if (title := compose_title(glyph, text, suffix)) != shown:
+        if (title := compose_title(glyph, with_relay(text, rid), suffix)) != shown:
             shown = title
             emit(fd, title)
         if working:

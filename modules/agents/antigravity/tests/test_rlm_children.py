@@ -280,7 +280,8 @@ class FakeTime:
 
 def tick_once(tty, state, alive=3, start=100.0):
     """Run one ticker over a fake terminal to its end; return the titles it drew."""
-    with mock.patch.object(terminal_title, "time", FakeTime(start)), \
+    with mock.patch.object(terminal_title, "RELAY_ROOT", Path(tty).parent / "relay"), \
+         mock.patch.object(terminal_title, "time", FakeTime(start)), \
          mock.patch.object(terminal_title, "emit", mock.Mock()) as emit, \
          mock.patch.object(terminal_title, "proc_stat", mock.Mock(side_effect=[("agy", 1)] * alive + [None] * 5)):
         terminal_title.save(tty, state)
