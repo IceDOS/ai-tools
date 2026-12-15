@@ -2,7 +2,9 @@ import argparse
 import fcntl
 import json
 import os
+import subprocess
 import sys
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -72,13 +74,44 @@ def transcript_title(path, state):
 
 
 def display_name(state, session_title=""):
-    # A user /rename wins over Claude's one-shot ai-title.
+    # A user /rename wins, then the generated topic, then Claude's one-shot ai-title.
     return (
         session_title
         or state.get("title_custom")
+        or state.get("topic")
         or state.get("title_ai")
         or ""
     )
+
+
+def spawn_topic(tty, agent_pid, gen, prompt):
+    # The prompt goes through an unlinked temp file: a pipe could block the hook on a long prompt.
+    with tempfile.TemporaryFile() as stdin:
+        stdin.write(prompt.encode())
+        stdin.seek(0)
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "topic", tty, str(agent_pid), str(gen)],
+            stdin=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True, start_new_session=True,
+        )
+
+
+def update_topic(tty, agent_pid, gen, prompt):
+    try:
+        import agent_title
+    except ImportError:
+        return
+
+    topic = agent_title.generate(prompt, current=terminal_title.load(tty, owner=agent_pid).get("topic"))
+    if not topic:
+        return
+    with state_lock(tty):
+        cur = terminal_title.load(tty, owner=agent_pid)
+        # A newer prompt bumped topic_gen: this result is stale.
+        if cur.get("topic_gen") != gen:
+            return
+        cur["topic"] = topic
+        terminal_title.save(tty, {"agent": agent_pid, "topic": topic, "name": display_name(cur)})
 
 
 @contextmanager
@@ -121,6 +154,9 @@ def parse_args(argv):
 
 
 def main(argv):
+    if argv[:1] == ["topic"] and len(argv) == 4:
+        update_topic(argv[1], int(argv[2]), int(argv[3]), sys.stdin.read())
+        return 0
     event, idle_glyph, working_glyphs, fallback, comm_names = parse_args(argv)
     payload = read_payload()
     event = event.strip() or str(payload.get("hook_event_name") or "").strip()
@@ -159,8 +195,12 @@ def main(argv):
         terminal_title.start_ticker(tty)
 
     elif event == "UserPromptSubmit":
+        prompt = payload.get("prompt") or ""
         with state_lock(tty):
-            terminal_title.save(tty, {**title_state, "working": True})
+            gen = (terminal_title.load(tty, owner=agent_pid).get("topic_gen") or 0) + 1
+            terminal_title.save(tty, {**title_state, "working": True, "topic_gen": gen})
+        if prompt:
+            spawn_topic(tty, agent_pid, gen, prompt)
         terminal_title.start_ticker(tty)
 
     elif event == "PreToolUse":

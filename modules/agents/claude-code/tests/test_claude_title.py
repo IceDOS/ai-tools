@@ -2,6 +2,7 @@ import io
 import json
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -196,6 +197,73 @@ class HookTest(unittest.TestCase):
             "transcript_path": str(self.transcript),
         })
         self.assertEqual(state.get("name"), "Fix the title")
+
+    def run_topic(self, gen, prompt, result):
+        # shortcut: stub until lib/terminal-title/agent_title.py lands; then patch its generate.
+        stub = types.SimpleNamespace(generate=lambda p, current=None, timeout=20: result(p, current))
+        with patch.dict(sys.modules, {"agent_title": stub}), patch("sys.stdin", io.StringIO(prompt)):
+            tool_timer.main(["topic", self.TTY, "12345", str(gen)])
+        return terminal_title.load(self.TTY)
+
+    def test_a_prompt_spawns_a_detached_topic_worker_and_returns(self):
+        self.run_hook("SessionStart", {"session_id": "s"})
+        with patch("tool_timer.subprocess.Popen") as popen:
+            state = self.run_hook("UserPromptSubmit", {"session_id": "s", "prompt": "fix the title"})
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv[2:], ["topic", self.TTY, "12345", "1"])
+        self.assertEqual(popen.call_args.kwargs["start_new_session"], True)
+        self.assertEqual(state.get("topic_gen"), 1)
+
+    def test_the_worker_gets_the_prompt_and_the_current_topic(self):
+        self.run_hook("SessionStart", {"session_id": "s"})
+        with patch("tool_timer.subprocess.Popen"):
+            self.run_hook("UserPromptSubmit", {"session_id": "s", "prompt": "a"})
+        seen = []
+        state = self.run_topic(1, "fix the title", lambda p, cur: seen.append((p, cur)) or "Title fix")
+        self.assertEqual(seen, [("fix the title", None)])
+        self.assertEqual((state.get("topic"), state.get("name")), ("Title fix", "Title fix"))
+        with patch("tool_timer.subprocess.Popen"):
+            self.run_hook("UserPromptSubmit", {"session_id": "s", "prompt": "b"})
+        self.run_topic(2, "now tests", lambda p, cur: seen.append((p, cur)) or "Tests")
+        self.assertEqual(seen[-1], ("now tests", "Title fix"))
+
+    def test_a_late_result_for_an_older_prompt_is_dropped(self):
+        self.run_hook("SessionStart", {"session_id": "s"})
+        with patch("tool_timer.subprocess.Popen"):
+            self.run_hook("UserPromptSubmit", {"session_id": "s", "prompt": "old"})
+            self.run_hook("UserPromptSubmit", {"session_id": "s", "prompt": "new"})
+        self.run_topic(2, "new", lambda p, cur: "New topic")
+        state = self.run_topic(1, "old", lambda p, cur: "Old topic")
+        self.assertEqual((state.get("topic"), state.get("name")), ("New topic", "New topic"))
+
+    def test_a_failed_generation_keeps_the_title(self):
+        self.transcript.write_text(json.dumps({"type": "ai-title", "aiTitle": "AI"}) + "\n")
+        with patch("tool_timer.subprocess.Popen"):
+            self.run_hook("UserPromptSubmit", {"session_id": "s", "prompt": "x", "transcript_path": str(self.transcript)})
+        state = self.run_topic(1, "x", lambda p, cur: None)
+        self.assertEqual((state.get("topic"), state.get("name")), (None, "AI"))
+
+    def test_without_the_generator_the_worker_leaves_the_title(self):
+        terminal_title.save(self.TTY, {"agent": 12345, "topic_gen": 1, "name": "Kept"})
+        # A None entry in sys.modules makes the import raise ImportError.
+        with patch.dict(sys.modules, {"agent_title": None}), patch("sys.stdin", io.StringIO("x")):
+            self.assertEqual(tool_timer.main(["topic", self.TTY, "12345", "1"]), 0)
+        state = terminal_title.load(self.TTY)
+        self.assertEqual((state.get("name"), state.get("topic")), ("Kept", None))
+
+    def test_a_result_for_another_tty_owner_is_dropped(self):
+        terminal_title.save(self.TTY, {"agent": 999, "topic_gen": 1, "name": "Other"})
+        state = self.run_topic(1, "x", lambda p, cur: "Mine")
+        self.assertEqual((state.get("agent"), state.get("name"), state.get("topic")), (999, "Other", None))
+
+    def test_display_name_precedence(self):
+        state = {"title_custom": "Renamed", "topic": "Topic", "title_ai": "AI"}
+        self.assertEqual(tool_timer.display_name(state), "Renamed")
+        del state["title_custom"]
+        self.assertEqual(tool_timer.display_name(state), "Topic")
+        del state["topic"]
+        self.assertEqual(tool_timer.display_name(state), "AI")
+        self.assertEqual(tool_timer.display_name({}), "")
 
     def test_an_unknown_event_prints_the_empty_hook_reply(self):
         with patch("sys.stdout", new=io.StringIO()) as out, patch("sys.stdin", new=io.StringIO("{}")):
