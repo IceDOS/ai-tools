@@ -14,7 +14,7 @@
 - Format with `icedos nixf .` after editing any `.nix`.
 
 ## Purpose
-AI agents, local model servers and their glue: `claude-code`, `antigravity`, `pi-agent`, `opencode`
+AI agents, local model servers and their glue: `claude-code`, `antigravity`, `pi-agent`, `opencode`, `freebuff`
 (agents), `llamacpp`, `ollama` (model servers),
 `mcp-server` (`icedos mcp serve`), one module per MCP server (`aws-mcp`, `basic-memory-mcp`,
 `chrome-devtools-mcp`, `context7-mcp`, `ddev-mcp`, `kwin-mcp`, `nixos-mcp`, `opencart-mcp`, `pagespeed-insights-mcp`, `plesk-mcp`, `rea-mcp`,
@@ -33,7 +33,7 @@ attrset (`icedos.ai-tools.mcp.rea`, `icedos.ai-tools.agents.pi-agent`, `icedos.a
 `modules/<category>/<name>/{icedos.nix,config.toml}`; `flake.nix` exposes them via
 `icedosLib.scanModules { path = ./modules; filename = "icedos.nix"; }`, which recurses, and
 `meta.name` (not the folder) names the module. The categories are `agents` (antigravity,
-claude-code, pi-agent, opencode), `models` (llamacpp, ollama), `mcp` (one folder per MCP server: icedos-mcp, whose module name is `mcp-server`, and
+claude-code, pi-agent, opencode, freebuff), `models` (llamacpp, ollama), `mcp` (one folder per MCP server: icedos-mcp, whose module name is `mcp-server`, and
 aws, basic-memory, chrome-devtools, context7, ddev, kwin, nixos, opencart, pagespeed-insights, plesk, rea, signal, each named
 `<folder>-mcp` except `kwin-mcp`; gateway, whose module name is `mcp-gateway`; `mcp/lib` holds their
 shared Nix helpers) and `integrations` (agent-launch, ai-accounts, alimit, code-intelligence).
@@ -163,6 +163,9 @@ Point this repo's `overrideUrl` at the local checkout in the config root
 (`path:/home/ice/Projects/icedos/ai-tools`), then `icedos rebuild --build`.
 
 ## Notable modules / gotchas
+- `freebuff`: the prebuilt binary that the `freebuff` npm launcher downloads from codebuff.com, pinned in
+  `source.json` from the launcher's `binaryChecksums` (`update.sh`), so it never self-updates. It sets
+  `CODEBUFF_RG_PATH` to a store ripgrep and registers itself in agent-launch. State stays in `~/.config/manicode`.
 - `pi-agent`: upstream pi (`pkgs.pi-coding-agent`) wrapped to use `$XDG_CONFIG_HOME/pi-agent`
   (`settings.dataDir`) and to refuse `pi update`. Nix owns `mcp.json` (from `programs.mcp.servers`,
   `timeout = settings.mcpCallTimeout`) and `APPEND_SYSTEM.md`, so `pi mcp add` cannot write there;

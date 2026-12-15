@@ -1,0 +1,3 @@
+[icedos.ai-tools.agents.freebuff]
+# Free coding agent (freebuff.com), from the prebuilt binary its npm launcher downloads.
+# Sign in with `freebuff login`; state lives in ~/.config/manicode.
