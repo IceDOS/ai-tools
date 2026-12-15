@@ -386,6 +386,15 @@ def test_rotate_tunnel_to_tunnel_strikes_current_server(tmp_path):
     assert state.mode == "tunnel"
 
 
+def test_rotate_probe_unlisted_status_is_accepted_and_logged(tmp_path):
+    rotator, state, _, _ = make_rotator(tmp_path, probe=lambda env: '404\t{"retryAfter": null, "body": "nope"}')
+    res = rotator.rotate({"errorKind": "rate_limit", "model": "m"})
+    assert res["ok"] is True and res["server"] == "DE#1"
+    log = (tmp_path / "test.log").read_text()
+    assert 'target DE (DE#1) probe status 404 {"retryAfter": null, "body": "nope"}; accepting' in log
+    assert not state.rate_limited_servers
+
+
 def test_rotate_probe_429_strikes_server_then_moves_country(tmp_path):
     answers = iter(["429", "200"])
     rotator, state, tunnel, _ = make_rotator(

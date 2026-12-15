@@ -1362,6 +1362,8 @@ class VpnRotator:
                 elif probe_status.startswith("5"):
                     self.log(f"target {target} ({entry['server']}) probe server error {probe_status} {detail}; stopping")
                     return {"ok": False, "reason": f"server error {probe_status}"}
+                else:
+                    self.log(f"target {target} ({entry['server']}) probe status {probe_status} {detail}; accepting".rstrip())
 
             success = {
                 "server": entry["server"],
