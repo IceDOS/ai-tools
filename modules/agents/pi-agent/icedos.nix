@@ -987,10 +987,33 @@
                 # footer, markdown and syntax highlighting use. A pi bump that moves dark.json
                 # skips the theme rather than failing the build.
                 piThemeFile = "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo/dist/modes/interactive/theme/dark.json";
+                # Accent slots (base08-0F) are mixed 40% toward base05 so saturated schemes
+                # read as pi's own pastel palette instead of full-strength UI colours.
+                softSlots = map (n: "base0${n}") (lib.stringToCharacters "89ABCDEF");
+                softWeight = 40;
+                mixHex =
+                  a: b:
+                  lib.concatMapStrings
+                    (
+                      i:
+                      let
+                        ch = s: lib.fromHexString (builtins.substring i 2 s);
+                        v = (ch a * (100 - softWeight) + ch b * softWeight + 50) / 100;
+                      in
+                      lib.fixedWidthString 2 "0" (lib.toHexString v)
+                    )
+                    [
+                      0
+                      2
+                      4
+                    ];
                 stylixPalette =
                   if (config.stylix.enable or false) && config.lib ? stylix then
+                    let
+                      colors = config.lib.stylix.colors;
+                    in
                     lib.genAttrs (map (n: "base0${n}") (lib.stringToCharacters "0123456789ABCDEF")) (
-                      n: "#${config.lib.stylix.colors.${n}}"
+                      n: "#${if lib.elem n softSlots then mixHex colors.${n} colors.base05 else colors.${n}}"
                     )
                   else
                     null;
