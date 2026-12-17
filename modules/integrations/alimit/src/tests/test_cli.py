@@ -401,3 +401,39 @@ class TestContribAccount(unittest.TestCase):
              mock.patch("alimit.contrib.render", return_value=""):
             cli.main(["contrib", "--account", "solo"])
         self.assertEqual(analyze.call_args.kwargs["root"], Path(tmp) / "claude" / "solo" / "projects")
+
+
+class TestRecordPayload(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.con = store.connect(Path(self.tmp.name) / "u.db")
+        self.now = 1_800_000_000_000
+        self.payload = {"quota": {"gemini-5h": {
+            "remaining_fraction": 0.5, "reset_time": "2027-01-15T10:00:00Z",
+        }}}
+
+    def tearDown(self):
+        self.con.close()
+        self.tmp.cleanup()
+
+    def test_mismatched_quota_account_stores_nothing(self):
+        payload = {**self.payload, "quota_account": "other"}
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"AI_ACCOUNT_TAGS": "antigravity=work"}), \
+             mock.patch.object(cli.sys, "stderr", err):
+            cli._record_payload(self.con, "antigravity", payload, self.now)
+        self.assertEqual(store.windows_present(self.con), [])
+        self.assertIn("other", err.getvalue())
+        self.assertIn("work", err.getvalue())
+
+    def test_matching_quota_account_stores_window(self):
+        payload = {**self.payload, "quota_account": "work"}
+        with mock.patch.dict(os.environ, {"AI_ACCOUNT_TAGS": "antigravity=work"}):
+            cli._record_payload(self.con, "antigravity", payload, self.now)
+        self.assertEqual(store.windows_present(self.con), ["antigravity@work/gemini-5h"])
+
+    def test_payload_without_quota_account_keeps_today_behaviour(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AI_ACCOUNT_TAGS", None)
+            cli._record_payload(self.con, "antigravity", self.payload, self.now)
+        self.assertEqual(store.windows_present(self.con), ["antigravity/gemini-5h"])

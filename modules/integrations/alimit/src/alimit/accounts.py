@@ -1,6 +1,7 @@
 """ai-accounts' declared accounts, as alimit polls and shows them. Read-only."""
 import json
 import os
+import sys
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,11 +64,25 @@ def declared() -> list:
     ]
 
 
+# Tags route windows to accounts; keys are the providers whose windows alimit files
+# (Claude's bare keys included, which have no prefix in config.PROVIDERS).
+TAG_PROVIDERS = frozenset(config.PROVIDERS) | {"claude"}
+
+
 def env_tags():
     raw = os.environ.get("AI_ACCOUNT_TAGS")
     if not raw:
         return None
-    return dict(part.split("=", 1) for part in raw.split(",") if "=" in part)
+    tags = {}
+    for part in raw.split(","):
+        provider, eq, value = part.partition("=")
+        if not eq:
+            print(f"alimit: ignoring malformed AI_ACCOUNT_TAGS entry {part!r}", file=sys.stderr)
+            continue
+        if provider not in TAG_PROVIDERS:
+            continue
+        tags[provider] = value
+    return tags
 from . import store
 from .rates import compute
 

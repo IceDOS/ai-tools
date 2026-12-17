@@ -235,6 +235,7 @@ def parse_antigravity(payload, now_ms: int) -> dict:
         if not isinstance(q, dict) or not isinstance(q.get("remaining_fraction"), (int, float)):
             continue
         reset = q.get("reset_in_seconds")
+        reset_ts = q.get("reset_ts")
         raw_reset = q.get("reset_time") or q.get("resets_at")
         if isinstance(raw_reset, str):
             try:
@@ -242,6 +243,9 @@ def parse_antigravity(payload, now_ms: int) -> dict:
                 resets_at = datetime.fromtimestamp(round(dt.timestamp() / 60) * 60, tz=timezone.utc).isoformat()
             except (TypeError, ValueError):
                 resets_at = None
+        elif isinstance(reset_ts, (int, float)) and not isinstance(reset_ts, bool):
+            # reset_ts is absolute, so a cached payload can't drift with its age
+            resets_at = datetime.fromtimestamp(round(reset_ts / 60) * 60, tz=timezone.utc).isoformat()
         elif isinstance(reset, (int, float)) and not isinstance(reset, bool):
             # reset_in_seconds jitters every redraw; whole minutes keep repeat rows out of the DB
             resets_at = datetime.fromtimestamp(round((now_ms / 1000 + reset) / 60) * 60, tz=timezone.utc).isoformat()

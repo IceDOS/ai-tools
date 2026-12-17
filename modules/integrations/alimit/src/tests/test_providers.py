@@ -70,6 +70,18 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(out["antigravity/gemini-5h"]["util"], 75.0)
         self.assertEqual(out["antigravity/gemini-5h"]["resets_at"], "2026-10-09T16:00:00+00:00")
 
+    def test_antigravity_prefers_reset_ts_over_reset_in_seconds(self):
+        now_ms = 1_800_000_000_000  # 2027-01-15T08:00:00+00:00
+        reset_ts = now_ms / 1000 + 7200 + 25  # two hours and 25s out, minute-rounded down
+        payload = {"quota": {"gemini-5h": {
+            "remaining_fraction": 0.5,
+            "reset_in_seconds": 17999,  # a stale countdown anchored to now
+            "reset_ts": reset_ts,
+        }}}
+        out = providers.parse_antigravity(payload, now_ms)
+        expected = datetime.fromtimestamp(round((now_ms / 1000 + 7200) / 60) * 60, tz=timezone.utc).isoformat()
+        self.assertEqual(out["antigravity/gemini-5h"]["resets_at"], expected)
+
 
 class TestLabels(unittest.TestCase):
     def test_provider_labels(self):

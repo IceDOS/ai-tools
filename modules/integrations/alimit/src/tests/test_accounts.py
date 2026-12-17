@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -50,6 +52,15 @@ class AccountsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AI_ACCOUNT_TAGS", None)
             self.assertIsNone(accounts.env_tags())
+
+    def test_env_tags_strict(self):
+        err = io.StringIO()
+        env = "claude=work,agy=x,broken,ollama=default"
+        with mock.patch.dict(os.environ, {"AI_ACCOUNT_TAGS": env}):
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(accounts.env_tags(), {"claude": "work", "ollama": "default"})
+        self.assertIn("broken", err.getvalue())
+        self.assertNotIn("agy", err.getvalue())
 from alimit import store
 
 

@@ -639,6 +639,12 @@ def _read_payload():
     return payload if isinstance(payload, dict) else {}
 
 
+def _tag_account(tag: str) -> str:
+    """Account name inside a tag: "<agent>.<name>" for multi-provider agents, else the tag."""
+    agent, dot, name = tag.partition(".")
+    return name if dot and agent in config.MULTI_PROVIDER_AGENTS else tag
+
+
 def _record_payload(con, agent: str, payload, now: int) -> None:
     """Store the usage windows an agent's status line payload carries."""
     from . import providers
@@ -650,9 +656,23 @@ def _record_payload(con, agent: str, payload, now: int) -> None:
     # An idle session keeps its last windows; once one has reset it is history.
     windows = {k: w for k, w in windows.items() if (to_ms(w["resets_at"]) or now + 1) > now}
     tags = accounts.env_tags() or {}
-    windows = {config.with_account(k, tags.get(config.provider_of(k), "default")): w for k, w in windows.items()}
-    if windows:
-        store.record(con, now, windows, "statusline")
+    # The payload names the account that produced it; a mismatch means another account's tag
+    # is active on this terminal, so filing these numbers under that tag would mix accounts.
+    quota_account = payload.get("quota_account") if isinstance(payload, dict) else None
+    if not isinstance(quota_account, str):
+        quota_account = None
+    stored, dropped = {}, []
+    for k, w in windows.items():
+        tag = tags.get(config.provider_of(k), "default")
+        if quota_account is not None and quota_account != _tag_account(tag):
+            dropped.append(tag)
+            continue
+        stored[config.with_account(k, tag)] = w
+    if dropped:
+        print(f"alimit: ignoring {agent} payload for account {quota_account!r}: "
+              f"tagged {dropped[0]!r}", file=sys.stderr)
+    if stored:
+        store.record(con, now, stored, "statusline")
 
 
 # Agents whose status line payload alimit reads; each bar shows its own provider by default.
