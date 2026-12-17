@@ -24,6 +24,7 @@ class TestStatuslineQuota(unittest.TestCase):
             reset_ts = base_time + 3600.0
             cache_file.write_text(json.dumps({
                 "ts": base_time,
+                "account": "default",
                 "quota": {
                     "gemini-5h": {
                         "remaining_fraction": 0.5,
@@ -34,7 +35,9 @@ class TestStatuslineQuota(unittest.TestCase):
                 }
             }))
             payload = {}
-            with mock.patch.object(statusline, "QUOTA_CACHE", cache_file), \
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                 mock.patch.object(statusline, "QUOTA_CACHE", cache_file), \
+                 mock.patch.object(statusline, "QUOTA_LOCK", tmp_path / "quota_fetch.lock"), \
                  mock.patch("time.time", return_value=base_time + 40.0):
                 statusline.maybe_refresh_quota(payload)
 
@@ -42,6 +45,7 @@ class TestStatuslineQuota(unittest.TestCase):
             self.assertEqual(q["remaining_fraction"], 0.5)
             self.assertEqual(q["reset_time"], "2027-01-15T09:00:00Z")
             self.assertAlmostEqual(q["reset_in_seconds"], 3560.0)
+            self.assertEqual(payload["quota_account"], "default")
 
     def test_fetch_quota_records_and_caches(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,6 +91,79 @@ class TestStatuslineQuota(unittest.TestCase):
             self.assertIn("reset_ts", bucket)
             self.assertTrue(len(recorded) > 0)
 
+    def test_fetch_quota_pins_the_session_account(self):
+        fake_quota_out = json.dumps({
+            "command": {"data": {"groups": [{"buckets": [{
+                "id": "gemini-5h",
+                "remaining_fraction": 0.75,
+                "reset_time": "2027-01-15T09:00:00Z",
+            }]}]}}
+        })
+        for account, quota_account, pin in (("work", "work", True), (None, "default", False)):
+            with self.subTest(account=account), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                cache_file = tmp_path / "quota_cache.json"
+                lock_file = tmp_path / "quota_fetch.lock"
+                calls = []
+                recorded = []
+
+                def fake_run(cmd, *args, **kwargs):
+                    calls.append((cmd, kwargs))
+                    if cmd[0] == "mock_agy":
+                        return mock.Mock(returncode=0, stdout=fake_quota_out)
+                    if len(cmd) >= 2 and cmd[1] == "record":
+                        recorded.append(json.loads(kwargs.get("input", "{}")))
+                    return mock.Mock(returncode=0)
+
+                environ = {} if account is None else {"AI_ACCOUNT": account}
+                with mock.patch.dict(os.environ, environ, clear=True), \
+                     mock.patch.object(statusline, "CACHE_DIR", tmp_path), \
+                     mock.patch.object(statusline, "QUOTA_CACHE", cache_file), \
+                     mock.patch.object(statusline, "QUOTA_LOCK", lock_file), \
+                     mock.patch("subprocess.run", side_effect=fake_run), \
+                     mock.patch("time.time", return_value=1_800_000_000.0):
+                    code = statusline.fetch_quota(agy_bin="mock_agy")
+                self.assertEqual(code, 0)
+
+                agy_call = next(call for call in calls if call[0][0] == "mock_agy")
+                if pin:
+                    self.assertEqual(agy_call[1]["env"]["AI_ACCOUNT_ANTIGRAVITY"], "work")
+                else:
+                    self.assertNotIn("AI_ACCOUNT_ANTIGRAVITY", agy_call[1]["env"])
+                cached = json.loads(cache_file.read_text())
+                self.assertEqual(cached["account"], quota_account)
+                self.assertEqual(recorded[0]["quota_account"], quota_account)
+
+    def test_maybe_refresh_quota_ignores_an_unmatched_cache(self):
+        for cached_account in (None, "other"):
+            for lock_age, fetches in ((2, 0), (11, 1)):
+                with self.subTest(cached_account=cached_account, lock_age=lock_age), \
+                     tempfile.TemporaryDirectory() as tmp:
+                    tmp_path = Path(tmp)
+                    cache_file = tmp_path / "quota_cache.json"
+                    lock_file = tmp_path / "quota_fetch.lock"
+                    base_time = 1_800_000_000.0
+                    cached = {
+                        "ts": base_time,
+                        "quota": {"gemini-5h": {"remaining_fraction": 0.5, "reset_ts": base_time + 3600.0}},
+                    }
+                    if cached_account is not None:
+                        cached["account"] = cached_account
+                    cache_file.write_text(json.dumps(cached))
+                    lock_file.touch()
+                    os.utime(lock_file, (base_time - lock_age, base_time - lock_age))
+                    payload = {}
+                    with mock.patch.dict(os.environ, {"AI_ACCOUNT": "work"}, clear=True), \
+                         mock.patch.object(statusline, "CACHE_DIR", tmp_path), \
+                         mock.patch.object(statusline, "QUOTA_CACHE", cache_file), \
+                         mock.patch.object(statusline, "QUOTA_LOCK", lock_file), \
+                         mock.patch("time.time", return_value=base_time), \
+                         mock.patch("subprocess.Popen") as popen:
+                        statusline.maybe_refresh_quota(payload)
+
+                    self.assertNotIn("quota", payload)
+                    self.assertNotIn("quota_account", payload)
+                    self.assertEqual(popen.call_count, fetches)
 
 
 class FakeTime:

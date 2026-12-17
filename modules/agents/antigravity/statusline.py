@@ -27,14 +27,21 @@ def find_agy_bin():
     return os.environ.get("ANTIGRAVITY_BIN") or shutil.which("agy")
 
 
+def session_account():
+    return os.environ.get("AI_ACCOUNT") or "default"
+
+
 def fetch_quota(agy_bin=None):
     if os.environ.get("ANTIGRAVITY_QUOTA_FETCH"):
         return 0
     agy = agy_bin or find_agy_bin()
     if not agy:
         return 1
+    account = session_account()
     env = dict(os.environ)
     env["ANTIGRAVITY_QUOTA_FETCH"] = "1"
+    if os.environ.get("AI_ACCOUNT"):
+        env["AI_ACCOUNT_ANTIGRAVITY"] = account
     try:
         proc = subprocess.run(
             [agy, "--output-format", "json", "--settings", '{"statusLine":{"type":"none"}}', "-p", "/quota"],
@@ -76,13 +83,13 @@ def fetch_quota(agy_bin=None):
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = QUOTA_CACHE.with_name(QUOTA_CACHE.name + ".tmp")
-    tmp.write_text(json.dumps({"ts": now, "quota": quota}))
+    tmp.write_text(json.dumps({"ts": now, "account": account, "quota": quota}))
     os.replace(tmp, QUOTA_CACHE)
 
     try:
         subprocess.run(
             [ALIMIT, "record", "antigravity"],
-            input=json.dumps({"quota": quota}), capture_output=True, text=True, timeout=5, check=False,
+            input=json.dumps({"quota": quota, "quota_account": account}), capture_output=True, text=True, timeout=5, check=False,
         )
     except Exception:
         pass
@@ -93,13 +100,19 @@ def maybe_refresh_quota(payload):
     if os.environ.get("ANTIGRAVITY_QUOTA_FETCH"):
         return
     now = time.time()
+    account = session_account()
     cached = None
     if QUOTA_CACHE.exists():
         try:
             cached = json.loads(QUOTA_CACHE.read_text())
         except Exception:
             pass
-    if cached and isinstance(cached.get("quota"), dict):
+    cache_matches = (
+        isinstance(cached, dict)
+        and isinstance(cached.get("quota"), dict)
+        and cached.get("account") == account
+    )
+    if cache_matches:
         payload.setdefault("quota", {})
         for bid, q in cached["quota"].items():
             if not isinstance(q, dict):
@@ -108,6 +121,7 @@ def maybe_refresh_quota(payload):
             if isinstance(q.get("reset_ts"), (int, float)):
                 item["reset_in_seconds"] = max(0.0, q["reset_ts"] - now)
             payload["quota"][bid] = item
+        payload["quota_account"] = account
 
     last_fetch = 0.0
     if QUOTA_LOCK.exists():
@@ -115,10 +129,10 @@ def maybe_refresh_quota(payload):
             last_fetch = QUOTA_LOCK.stat().st_mtime
         except OSError:
             pass
-    elif cached and isinstance(cached.get("ts"), (int, float)):
+    elif isinstance(cached, dict) and isinstance(cached.get("ts"), (int, float)):
         last_fetch = cached["ts"]
 
-    if now - last_fetch >= 60:
+    if now - last_fetch >= (60 if cache_matches else 10):
         try:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             QUOTA_LOCK.touch(exist_ok=True)
