@@ -69,6 +69,12 @@ class CliTest(unittest.TestCase):
         self.assertIn("claude=work", env["AI_ACCOUNT_TAGS"])
         self.assertEqual(env["ALIMIT_DB"], str(Path(os.environ["XDG_DATA_HOME"]) / "alimit/usage.db"))
 
+    def test_build_env_pins_account_env_var_over_inherited_one(self):
+        acct = config.Account("pi-agent", "work")
+        env = cli.build_env(self.cfg, "pi-agent", acct, adapters.Launch({}, []),
+                            {"AI_ACCOUNT_PI_AGENT": "other"})
+        self.assertEqual(env["AI_ACCOUNT_PI_AGENT"], "work")
+
     def test_build_env_leaves_ollama_out_of_pi_agent(self):
         self.login("ollama", "home", "key", "sk-h")
         state.set_sticky("ollama", "home")

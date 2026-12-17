@@ -13,6 +13,8 @@ AGY_PRIVATE: frozenset = frozenset({
     "antigravity-cli/antigravity-oauth-token",
     "antigravity-cli/cache/default_project_id.txt",
     "antigravity-cli/cache/onboarding.json",
+    "antigravity-cli/cache/quota_cache.json",
+    "antigravity-cli/cache/quota_fetch.lock",
     "antigravity-cli/cli.log",
     "antigravity-cli/log",
 })

@@ -67,6 +67,7 @@ def build_env(cfg, agent, acct, launch, environ) -> dict:
     env.update(launch.env)
     tags = {p: tag(agent, acct.name) for p in PROVIDERS[agent]}
     env["AI_ACCOUNT"], env["AI_ACCOUNT_AGENT"] = acct.name, agent
+    env[resolve.env_var(agent)] = acct.name
     env["AI_ACCOUNT_TAGS"] = ",".join(f"{p}={t}" for p, t in sorted(tags.items()))
     return env
 

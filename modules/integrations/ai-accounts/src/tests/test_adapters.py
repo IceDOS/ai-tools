@@ -100,6 +100,29 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(start.call_args.args[0], "unix:path=/real/bus")
         self.assertEqual(start.call_args.args[2], ["org.kde.*"])
 
+    def test_antigravity_seed_skips_quota_cache_control_files(self):
+        cli = self.real / ".gemini" / "antigravity-cli"
+        cache = cli / "cache"
+        cache.mkdir(parents=True)
+        (cli / "settings.json").write_text("{}")
+        (cache / "quota_cache.json").write_text("REAL-CACHE")
+        (cache / "quota_fetch.lock").write_text("REAL-LOCK")
+        (cache / "usage.json").write_text("seed")
+        acct = Account("antigravity", "work")
+        with mock.patch.object(adapters.dbusproxy, "start", return_value=7):
+            adapters.prepare(acct, self.cfg)
+        own = acct.dir / "home" / ".gemini" / "antigravity-cli" / "cache"
+        self.assertFalse((own / "quota_cache.json").exists())
+        self.assertFalse((own / "quota_fetch.lock").exists())
+        self.assertEqual((own / "usage.json").read_text(), "seed")
+
+        (own / "quota_cache.json").write_text("MINE")
+        (own / "quota_fetch.lock").write_text("MINE-LOCK")
+        with mock.patch.object(adapters.dbusproxy, "start", return_value=7):
+            adapters.prepare(acct, self.cfg)
+        self.assertEqual((own / "quota_cache.json").read_text(), "MINE")
+        self.assertEqual((own / "quota_fetch.lock").read_text(), "MINE-LOCK")
+
     def test_antigravity_shared_keeps_token_private(self):
         gem = self.real / ".gemini"
         for rel in adapters.AGY_PRIVATE:
