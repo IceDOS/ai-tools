@@ -2676,7 +2676,13 @@ export class Relay {
     all: SessionRecord[],
     peers: SessionRecord[],
     to: string,
-  ): { targets: SessionRecord[]; channel?: string; gid?: string; failed?: { to: string; reason: string }[] } {
+  ): {
+    targets: SessionRecord[];
+    channel?: string;
+    gid?: string;
+    failed?: { to: string; reason: string }[];
+    rewritten?: boolean;
+  } {
     const raw = to.trim();
     if (raw.startsWith("#") || raw.toLowerCase() === ALL) return this.resolveOne(me, all, peers, raw);
     // A session name may hold spaces, so a list only splits when the whole string matches nothing.
@@ -2707,6 +2713,18 @@ export class Relay {
     }
     // Nothing resolved is a failed send, not a silent no-op.
     if (!targets.length) throw new RelayError(failed[0]?.reason ?? "empty target list");
+    // A list naming every live member of my only group is that group's #all, not a new DM thread.
+    if (!failed.length && me.kind !== "human" && me.groups?.length === 1) {
+      const members = this.group(me.groups[0])?.members;
+      if (members) {
+        // Compare with what #all reaches: live sessions in the group, not exited pinned seats.
+        const others = all.filter((s) => s.id !== me.id && members.includes(s.id));
+        const ids = new Set(others.map((s) => s.id));
+        if (others.length > 1 && targets.length === others.length && targets.every((t) => ids.has(t.id))) {
+          return { ...this.resolveOne(me, all, peers, `#${ALL}`), rewritten: true };
+        }
+      }
+    }
     return { targets, failed };
   }
 
@@ -2799,7 +2817,7 @@ export class Relay {
     const all = this.sessions();
     if (me.kind !== "human" && !all.some((s) => s.id === me.id)) throw new RelayError(`session ${me.id} is not registered`);
     const limits = hopLimit ? { ...this.limits, pairLimit: hopLimit } : this.limits;
-    const { targets, channel, gid, failed = [] } = this.resolveTargets(me, all, this.peersOf(me, all), to);
+    const { targets, channel, gid, failed = [], rewritten } = this.resolveTargets(me, all, this.peersOf(me, all), to);
     const capped = capText(text);
     // Refs are resolved before any copy is written, and a send that replaces something is never a duplicate.
     const victims = opts.supersedes?.length ? this.resolveRefs(me.id, opts.supersedes) : [];
@@ -2843,7 +2861,7 @@ export class Relay {
       result.msgs.push({ to: t.id, id: msg.id, short: msg.short! });
     }
 
-    if (sent.length) this.recordSend(me, to, channel, capped, sent, gid);
+    if (sent.length) this.recordSend(me, rewritten ? ALL : to, channel, capped, sent, gid);
     if (sent.length && opts.inReplyTo) this.settle(me.id, opts.inReplyTo, sent.map((m) => m.to), channel);
     // Like markHuman: a person spoke, so every peer's unanswered run against the receivers is over.
     if (me.kind === "human") for (const m of sent) this.resetPairs(m.to);

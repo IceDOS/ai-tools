@@ -422,7 +422,11 @@ test("the web UI adds and removes one agent from a channel without touching the 
 });
 
 test("a comma list sends one copy per agent and one history line naming them all", (t) => {
-  const { stateDir, relay, gid, a, b, c } = chat(t);
+  const { stateDir, relay, gid, a, b, c, alive } = chat(t);
+  // A fourth member keeps b,c a partial list so the send stays a DM thread.
+  alive.add(400);
+  const d = relay.register({ kind: "pi", pid: 400, cwd: "/d", id: "dddd4" });
+  relay.link(d.id, a.id);
   relay.send(a.id, b.id, "first");
   const r = relay.send(a.id, `${b.id}, ${c.id}`, "hi both");
   assert.deepEqual(r.targets.sort(), [b.id, c.id].sort());

@@ -14,8 +14,10 @@ export const INSTRUCTIONS =
   "A session can be in several groups at once; relay_peers lists each one by id and name. " +
   "A group has #all plus any channels members create: relay_send to=\"#name\" posts to a channel (you must be a member), " +
   "and to=\"#name@group\" picks one when you are in more than one group. " +
+  "Send anything every group member needs to #all (to=\"all\", or to=\"#all@<group>\" in several groups), not a list of all peers; " +
   "to also takes a comma-separated list of peers and \"human\" (one inbox copy each, one thread history line), " +
   "relay_channel creates, joins, leaves or lists channels, relay_group creates, joins, leaves, renames, or adds agents to groups, and relay_peers lists yours. " +
+  "If relay_peers shows a linked group without a name, name it for the goal with relay_group action=rename group=<id> name=<goal> (short, e.g. \"relay-fixes\"). " +
   "The user can post from the web UI; answer the user with relay_send to=\"human\". " +
   "A [relay from relay ...] line says a peer joined or left; nothing to answer. " +
   "Scripts can notify this session with icedos ai relay send, run, or ask; messages starting with [relay from script ...] come from a script, not the user or a peer. " +
@@ -29,7 +31,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "relay_send",
     description:
-      "Send a message to a linked agent session, or to several at once. `to` is a relay ID, an ID prefix, a session name, a comma-separated list of those (plus \"human\"), \"#channel\" or \"#channel@group\", or \"human\" for the user. Set expects_reply when you need an answer.",
+      "Send a message to a linked agent session, or to several at once. `to` is a relay ID, an ID prefix, a session name, a comma-separated list of those (plus \"human\"), \"#channel\" or \"#channel@group\", or \"human\" for the user. For every group member use \"all\" or \"#all@group\", not a list of all peers. Set expects_reply when you need an answer.",
     inputSchema: {
       type: "object",
       properties: {
