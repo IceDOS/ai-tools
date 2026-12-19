@@ -178,6 +178,36 @@ class HookTest(unittest.TestCase):
         self.run_hook("PostToolUseFailure", {"session_id": "s", "tool_use_id": "t1"})
         self.assertEqual(tool_state.load("s"), None)
 
+    def test_a_prompt_clears_a_tool_record_left_by_an_interrupt(self):
+        # An interrupted tool posts no exit hook, so the next prompt must drop its timer.
+        self.run_hook("SessionStart", {"session_id": "s"})
+        self.run_hook("PreToolUse", {"session_id": "s", "tool_name": "Bash", "tool_use_id": "t1"})
+        self.assertEqual(tool_state.load("s").get("tool"), "Bash")
+        self.run_hook("UserPromptSubmit", {"session_id": "s"})
+        self.assertEqual(tool_state.load("s"), None)
+
+    def test_stop_clears_a_tool_record_left_by_an_interrupt(self):
+        self.run_hook("SessionStart", {"session_id": "s"})
+        self.run_hook("PreToolUse", {"session_id": "s", "tool_name": "Bash", "tool_use_id": "t1"})
+        self.run_hook("Stop", {"session_id": "s"})
+        self.assertEqual(tool_state.load("s"), None)
+
+    def test_an_interrupt_clears_the_tool_and_stops_the_glyph(self):
+        # Esc fires Interrupt instead of the tool's exit hook and instead of Stop.
+        self.run_hook("SessionStart", {"session_id": "s"})
+        self.run_hook("PreToolUse", {"session_id": "s", "tool_name": "Bash", "tool_use_id": "t1"})
+        state = self.run_hook("Interrupt", {"session_id": "s", "source": "user"})
+        self.assertEqual(tool_state.load("s"), None)
+        self.assertEqual(state.get("working"), False)
+
+    def test_session_start_and_end_clear_a_tool_record_left_by_an_interrupt(self):
+        for event in ("SessionStart", "SessionEnd"):
+            self.run_hook("SessionStart", {"session_id": "s"})
+            self.run_hook("PreToolUse", {"session_id": "s", "tool_name": "Bash", "tool_use_id": "t1"})
+            with patch.object(terminal_title, "emit_to_tty"):
+                self.run_hook(event, {"session_id": "s"})
+            self.assertEqual(tool_state.load("s"), None, event)
+
     def test_stop_returns_the_title_to_idle(self):
         self.run_hook("SessionStart", {"session_id": "s"})
         self.run_hook("UserPromptSubmit", {"session_id": "s"})

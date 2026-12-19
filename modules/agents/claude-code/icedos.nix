@@ -531,6 +531,7 @@ in
                           }
                         ];
                         Stop = [ { hooks = titleHook "Stop"; } ];
+                        Interrupt = [ { hooks = titleHook "Interrupt"; } ];
                         SessionEnd = [ { hooks = titleHook "SessionEnd"; } ];
                       };
                     };

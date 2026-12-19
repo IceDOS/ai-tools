@@ -161,6 +161,9 @@ def main(argv):
     payload = read_payload()
     event = event.strip() or str(payload.get("hook_event_name") or "").strip()
     session_id = payload.get("session_id", "")
+    if event in ("SessionStart", "UserPromptSubmit", "Stop", "Interrupt", "SessionEnd"):
+        # An interrupted tool never posts its exit hook, so drop any stale timer here.
+        tool_state.clear(session_id)
 
     # Hook stdout is captured, so the title goes to the tty Claude holds, not to stdout.
     agent_pid = terminal_title.find_agent(comm_names=comm_names)
@@ -217,7 +220,7 @@ def main(argv):
     elif event in ("PostToolUse", "PostToolUseFailure"):
         tool_state.clear(session_id, call_id=payload.get("tool_use_id"))
 
-    elif event == "Stop":
+    elif event in ("Stop", "Interrupt"):
         with state_lock(tty):
             terminal_title.save(tty, {**title_state, "working": False})
 
