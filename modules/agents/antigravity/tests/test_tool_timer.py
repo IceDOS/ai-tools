@@ -99,6 +99,18 @@ class TestToolTimerHook(unittest.TestCase):
         self.run_hook("Stop", {"conversationId": "c1", "fullyIdle": False, "terminationReason": "USER_CANCELED"})
         self.assertIsNone(tool_state.load("c1"))
 
+    def test_stop_on_error_clears_the_call(self):
+        self.start()
+        self.run_hook("Stop", {"conversationId": "c1", "fullyIdle": False, "terminationReason": "ERROR"})
+        self.assertIsNone(tool_state.load("c1"))
+
+    def test_stop_on_invocation_limit_clears_the_call(self):
+        for reason in ("MAX_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"):
+            with self.subTest(reason=reason):
+                self.start()
+                self.run_hook("Stop", {"conversationId": "c1", "fullyIdle": False, "terminationReason": reason})
+                self.assertIsNone(tool_state.load("c1"))
+
     def test_a_payload_that_is_not_json_still_answers(self):
         code, out = self.run_hook("PreToolUse", "not json")
         self.assertEqual((code, json.loads(out)), (0, {"decision": "ask"}))

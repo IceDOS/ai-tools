@@ -65,9 +65,9 @@ def main(argv):
         print(json.dumps(DECISION))
         return 0
     if event == "PostToolUse":
-        # PostToolUse clears by id; Stop clears when fully idle or on user cancel.
+        # PostToolUse clears by id; Stop clears unless a NO_TOOL_CALL turn still runs background tools.
         tool_state.clear(conversation, call.get("id"))
-    if event == "Stop" and (payload.get("fullyIdle") is True or payload.get("terminationReason") == "USER_CANCELED"):
+    if event == "Stop" and (payload.get("fullyIdle") is True or payload.get("terminationReason") != "NO_TOOL_CALL"):
         tool_state.clear(conversation)
     print("{}")
     return 0
