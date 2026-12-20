@@ -72,7 +72,9 @@ let
         bump prev "fastmcp" "4.2.2" "PrefectHQ" "fastmcp" "v4.2.2"
           "sha256-FV5bkBzJ7d7KfhoPpF586tvkW2P6rvB6fNhUlwjl/0A="
           (old: {
-            patches = [ ];
+            # The MCP SDK 2.4.0 also advertises "none" for public clients; upstream
+            # relaxed this assertion in fastmcp 4.2.10 (PrefectHQ/fastmcp#7381).
+            patches = [ ./fastmcp-metadata-auth-methods.patch ];
             disabledTestPaths = (old.disabledTestPaths or [ ]) ++ [
               # Spawned child Pythons can't import fastmcp in the sandbox.
               "tests/client/test_stdio_session_kwargs.py"
