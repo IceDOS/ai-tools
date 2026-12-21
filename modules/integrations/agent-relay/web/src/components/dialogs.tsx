@@ -368,7 +368,7 @@ export function CopyField({ text, label }: { text: string; label?: string }) {
         </Text>
       )}
       <InputGroup className="w-full">
-        <InputGroup.Input value={text} readOnly aria-label={label ?? "text to copy"} className="font-mono" />
+        <InputGroup.Input value={text} readOnly aria-label={label ?? "text to copy"} className="truncate font-mono" />
         <InputGroup.Suffix>
           <Button size="sm" variant="secondary" onPress={() => void copy()} aria-label={`Copy ${text}`}>
             {copied ? "Copied" : "Copy"}

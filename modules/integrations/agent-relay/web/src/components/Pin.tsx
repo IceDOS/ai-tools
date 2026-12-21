@@ -1,4 +1,7 @@
-import { Chip, Dropdown, buttonVariants } from "@heroui/react";
+import { useContext, useId } from "react";
+import { Chip, Dropdown, Popover, buttonVariants } from "@heroui/react";
+import { CardContext } from "../lib";
+import AgentCard from "./AgentCard";
 
 // HeroUI's chip colours carry the tint: the id picks one, so a renamed agent keeps its colour.
 const COLORS = ["accent", "success", "warning", "danger", "default"] as const;
@@ -11,21 +14,65 @@ export function colorOf(id: string): PinColor {
 }
 
 // A pin is a soft chip; the human is the only one wearing the accent.
-export function Pin({ id, name, human }: { id: string; name?: string | null; human?: boolean }) {
-  return human ? (
-    <Chip size="md" variant="primary" color="accent" className="max-w-full shrink-0">
+export function Pin({
+  id,
+  name,
+  kind,
+  human,
+  onOpen,
+}: {
+  id: string;
+  name?: string | null;
+  kind?: string;
+  human?: boolean;
+  onOpen?: (id: string, opener: string) => void;
+}) {
+  const card = useContext(CardContext);
+  const me = useId();
+  const chip = human ? (
+    <Chip size="md" variant="primary" color="accent" className="shrink-0">
       you
     </Chip>
   ) : (
-    <Chip size="md" variant="soft" color={colorOf(id)} className="max-w-full shrink-0" title={id}>
-      <span className="truncate">{name || <span className="font-mono">{id}</span>}</span>
+    <Chip size="md" variant="soft" color={colorOf(id)} className="min-w-0 max-w-full shrink" title={id}>
+      <span className="min-w-0 truncate">{name || <span className="font-mono">{id}</span>}</span>
     </Chip>
+  );
+  // Human pins, script pins, sidebar pins (no onOpen) and pins outside the provider stay plain.
+  if (human || kind === "script" || !onOpen || !card) return chip;
+  const isOpen = card.openId === id && card.opener === me;
+  return (
+    <Popover.Root isOpen={isOpen} onOpenChange={(open) => (open ? onOpen(id, me) : card.close())}>
+      <Popover.Trigger
+        aria-label={`Open ${name || id} card`}
+        tabIndex={0}
+        className="inline-flex min-w-0 max-w-full shrink rounded-full"
+      >
+        {chip}
+      </Popover.Trigger>
+      <Popover.Content placement="bottom start" className="overflow-hidden p-0">
+        <Popover.Dialog
+          aria-label={`${name || id} card`}
+          className="flex max-h-[inherit] w-96 max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
+        >
+          <AgentCard id={id} />
+        </Popover.Dialog>
+      </Popover.Content>
+    </Popover.Root>
   );
 }
 
-export type DotTone = "live" | "paused" | "gone" | "accent";
+export type DotTone = "live" | "paused" | "gone" | "accent" | "working" | "idle" | "unknown";
 
-const TONE: Record<DotTone, string> = { live: "bg-success", paused: "bg-warning", gone: "bg-muted", accent: "bg-accent" };
+const TONE: Record<DotTone, string> = {
+  live: "bg-success",
+  paused: "bg-warning",
+  gone: "bg-muted",
+  accent: "bg-accent",
+  working: "bg-success",
+  idle: "border border-foreground bg-transparent",
+  unknown: "bg-success",
+};
 const SIZE = { xs: "size-1.5", sm: "size-2", md: "size-2.5" } as const;
 
 // No HeroUI component is this small, so the one hand-rolled decoration lives here and only here.

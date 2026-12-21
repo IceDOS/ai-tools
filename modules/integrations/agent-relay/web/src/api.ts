@@ -1,7 +1,36 @@
+export type AgentStatus = "gone" | "paused" | "working" | "idle" | "unknown";
+
+export interface AgentCard {
+  id: string;
+  kind: string;
+  name: string | null;
+  about: string | null;
+  status: AgentStatus;
+  started: string | null; // ISO
+  cwd: string | null;
+  branch: string | null; // branch name, or 8-char hash when detached
+  groups: { id: string; name: string | null }[];
+  parent: { id: string; kind: string; name: string | null; known: boolean } | null;
+  tool: { name: string; detail: string | null; startedAt: number } | null; // ms epoch
+  waiting: { unread: number; owed: number };
+  model: string | null;
+  effort: string | null; // thinking level, e.g. "high" or "off"
+  contextPct: number | null; // whole number
+  limits: {
+    provider: string;
+    account: string; // display name, "work" for tag "opencode.work"
+    windows: { label: string; util: number; resetsAt: number | null; exhaustsAt: number | null; stale: boolean }[];
+  } | null;
+  attach: string | null;
+  gone: { reason: string; at: string } | null;
+}
+
 export interface Member {
   id: string;
   kind: string;
   name: string | null;
+  about: string | null;
+  busy: boolean | null;
   cwd: string | null;
   paused: boolean;
   banned: boolean;
@@ -141,6 +170,16 @@ export interface SendResponse {
   withheld?: { to: string; reason: string }[];
 }
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -148,11 +187,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    throw new Error(`${res.status} ${res.statusText}`);
+    throw new ApiError(`${res.status} ${res.statusText}`, res.status);
   }
   if (!res.ok) {
     const message = (data as { error?: string }).error ?? `${res.status} ${res.statusText}`;
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   return data as T;
 }

@@ -1,4 +1,5 @@
-import type { GroupInfo } from "./api";
+import { createContext } from "react";
+import type { GroupInfo, Member } from "./api";
 
 export function liveCount(g: GroupInfo): number {
   return g.members.filter((m) => m.alive && m.kind !== "human").length;
@@ -70,3 +71,34 @@ export function splitAttachments(text: string): TextPart[] {
   if (buf.join("\n").trim()) parts.push({ text: buf.join("\n").trim() });
   return parts;
 }
+
+export type CardSendResult = {
+  ok: boolean;
+  error?: string;
+  withheld?: { to: string; reason: string }[];
+};
+
+export interface CardContextValue {
+  openId: string | null;
+  opener: string | null;
+  open: (id: string, opener: string) => void;
+  close: () => void;
+  channel: string | null;
+  groupId: string | null;
+  memberOf: (id: string) => Member;
+  onAction: (member: Member, action: "pause" | "resume" | "kick" | "ban" | "unban") => void;
+  onDelete: (member: Member) => void;
+  sendCard: (agentId: string, text: string) => Promise<CardSendResult>;
+}
+
+// Working/idle come from busy; a missing value is unknown, shown like today's live dot.
+export function memberStatus(member: Member): "working" | "idle" | "unknown" | "paused" | "gone" {
+  if (!member.alive) return "gone";
+  if (member.paused) return "paused";
+  if (member.busy === true) return "working";
+  if (member.busy === false) return "idle";
+  return "unknown";
+}
+
+// Provided by App so any Pin can open the one shared card popover and its actions.
+export const CardContext = createContext<CardContextValue | null>(null);

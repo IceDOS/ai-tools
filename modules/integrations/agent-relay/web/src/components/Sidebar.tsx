@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Button, Card, Chip, EmptyState, Header, ListBox, ListBoxItem, ListBoxSection, Separator, Surface, Text } from "@heroui/react";
 import type { GroupInfo, GroupsResponse, Member, ThreadInfo } from "../api";
 import { channelKey, isListed, liveCount, threadKey } from "../lib";
@@ -37,17 +38,23 @@ function Pins({ group, ids }: { group: GroupInfo; ids: string[] }) {
       title={ids.map((id) => label(group, id) || id).join(" ↔ ")}
     >
       {ids.slice(0, ids.length > 3 ? 2 : 3).map((id, i) => (
-        <span key={id} className="flex min-w-0 shrink items-center gap-1">
+        <Fragment key={id}>
           {i > 0 && (
-            <Text size="xs" variant="muted" aria-hidden>
+            <Text size="xs" variant="muted" aria-hidden className="shrink-0">
               ↔
             </Text>
           )}
-          <Pin id={id} name={label(group, id)} />
-        </span>
+          {group.members.find((m) => m.id === id)?.kind === "human" ? (
+            <span className="flex shrink-0">
+              <Pin id={id} name={label(group, id)} />
+            </span>
+          ) : (
+            <Pin id={id} name={label(group, id)} />
+          )}
+        </Fragment>
       ))}
       {ids.length > 3 && (
-        <Text size="xs" variant="muted">
+        <Text size="xs" variant="muted" className="shrink-0">
           +{ids.length - 2}
         </Text>
       )}

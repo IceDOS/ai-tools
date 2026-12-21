@@ -23,6 +23,7 @@ function Bubble({
   humanId,
   nameOf,
   onOpenImage,
+  onOpenCard,
 }: {
   item: Extract<Item, { type: "message" }>;
   mine: boolean;
@@ -30,12 +31,13 @@ function Bubble({
   humanId: string;
   nameOf: (id: string) => string | null;
   onOpenImage: (url: string) => void;
+  onOpenCard: (id: string, opener: string) => void;
 }) {
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
       <div className="max-w-[75%] space-y-1">
         <div className={`flex items-center gap-2 ${mine ? "justify-end" : ""}`}>
-          <Pin id={item.from.id} name={name || item.from.name} human={mine} />
+          <Pin id={item.from.id} name={name || item.from.name} kind={item.from.kind} human={mine} onOpen={onOpenCard} />
           <Text size="xs" variant="muted">
             {clock(item.ts)}
           </Text>
@@ -93,6 +95,7 @@ export default function MessagePane({
   unread,
   onBottom,
   onOpenImage,
+  onOpenCard,
   emptyHint,
   footer,
 }: {
@@ -106,6 +109,7 @@ export default function MessagePane({
   onBottom: (atBottom: boolean) => void;
   // Images open in the thread-wide viewer.
   onOpenImage: (url: string) => void;
+  onOpenCard: (id: string, opener: string) => void;
   emptyHint: string;
   footer: React.ReactNode;
 }) {
@@ -165,6 +169,7 @@ export default function MessagePane({
                 humanId={humanId}
                 nameOf={nameOf}
                 onOpenImage={onOpenImage}
+                onOpenCard={onOpenCard}
               />
             ),
           )}

@@ -21,7 +21,7 @@ import Composer from "./components/Composer";
 import { Dot, Pin } from "./components/Pin";
 import Gallery, { imagesOf } from "./components/Gallery";
 import { AddMemberDialog, ConfirmDialog, NewChannelDialog, NewGroupDialog, RenameGroupDialog, SpawnDialog } from "./components/dialogs";
-import { channelKey, dmQuery, favicon, isListed, threadKey } from "./lib";
+import { CardContext, channelKey, dmQuery, favicon, isListed, threadKey, type CardContextValue, type CardSendResult } from "./lib";
 import { useTheme } from "./theme";
 
 export type View =
@@ -126,6 +126,8 @@ function agentMember(id: string, group: GroupsResponse["groups"][number] | undef
     id,
     kind: "unknown",
     name: null,
+    about: null,
+    busy: null,
     cwd: null,
     paused: false,
     alive: false,
@@ -134,6 +136,9 @@ function agentMember(id: string, group: GroupsResponse["groups"][number] | undef
     banned: false,
   };
 }
+
+const withheldText = (list: { to: string; reason: string }[]) =>
+  `withheld for ${list.map((w) => w.to).join(", ")}: ${list[0].reason}`;
 
 export default function App() {
   const { theme, toggle, system } = useTheme();
@@ -156,6 +161,7 @@ export default function App() {
   const [seen, setSeen] = useState<Record<string, number> | null>(readSeen);
   const [bottomKey, setBottomKey] = useState<string | null>(null);
   const [galleryAt, setGalleryAt] = useState<number | null>(null);
+  const [card, setCard] = useState<{ id: string; opener: string } | null>(null);
   const active = useActive();
 
   useEffect(() => {
@@ -223,7 +229,6 @@ export default function App() {
 
   // The viewer is tied to what the open view shows; switching views closes it.
   useEffect(() => setGalleryAt(null), [viewKey]);
-
 
   // First run baselines everything; after that a missing key is a new thread, unread from its first message.
   useEffect(() => {
@@ -298,13 +303,19 @@ export default function App() {
     [images],
   );
 
+  const postSend = useCallback(
+    (gid: string, to: string, text: string, expectsReply: boolean) =>
+      post<SendResponse>("/api/send", { group: gid, to, text, expectsReply }),
+    [],
+  );
+
   const send = useCallback(
     async (text: string, expectsReply = false) => {
       if (!view || !data) return;
       const to = view.kind === "channel" ? (view.name === "all" ? "all" : `#${view.name}`) : view.ids.join(",");
       setNotice(null);
       try {
-        const res = await post<SendResponse>("/api/send", { group: view.gid, to, text, expectsReply });
+        const res = await postSend(view.gid, to, text, expectsReply);
         const first = res.msgs[0];
         setSent((prev) => [
           ...prev,
@@ -322,14 +333,35 @@ export default function App() {
         if (!res.msgs.length && !res.deduped) {
           setNotice(`${to} reached nobody — no live member is in it yet`);
         } else if (res.withheld?.length) {
-          setNotice(`withheld for ${res.withheld.map((w) => w.to).join(", ")}: ${res.withheld[0].reason}`);
+          setNotice(withheldText(res.withheld));
         }
         bump();
       } catch (e) {
         setNotice((e as Error).message);
       }
     },
-    [data, view],
+    [data, view, postSend],
+  );
+
+  // The relay never moves a user's one-agent send to a channel, so it always lands in that agent's DM.
+  const sendCard = useCallback(
+    async (agentId: string, text: string): Promise<CardSendResult> => {
+      if (!view) return { ok: false, error: "no open group" };
+      const gid = view.gid;
+      setNotice(null);
+      try {
+        const res = await postSend(gid, agentId, text, false);
+        if (!res.msgs.length && !res.deduped) return { ok: false, error: `${agentId} reached nobody` };
+        // Switching view can close the card, so a withheld reason also goes to the page notice.
+        if (res.withheld?.length) setNotice(withheldText(res.withheld));
+        setView({ gid, kind: "dm", ids: [agentId] });
+        bump();
+        return { ok: true, withheld: res.withheld };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+    [view, postSend, bump],
   );
 
   const moderate = useCallback(
@@ -455,6 +487,21 @@ export default function App() {
   );
 
   const nameOf = (id: string) => agentMember(id, group).name;
+  const cardEnv = useMemo<CardContextValue>(
+    () => ({
+      openId: card?.id ?? null,
+      opener: card?.opener ?? null,
+      open: (id: string, opener: string) => setCard({ id, opener }),
+      close: () => setCard(null),
+      channel: view?.kind === "channel" ? view.name : null,
+      groupId: view?.gid ?? null,
+      memberOf: (id: string) => agentMember(id, group),
+      onAction: moderate,
+      onDelete: remove,
+      sendCard,
+    }),
+    [card, view, group, moderate, remove, sendCard],
+  );
   const name = (id: string) => nameOf(id) || id;
   // A lone id is the user's own thread; two or more ids are agents talking to each other.
   const withYou = view?.kind === "dm" && view.ids.length === 1;
@@ -495,7 +542,7 @@ export default function App() {
                 ↔
               </Text>
             )}
-            <Pin id={id} name={nameOf(id)} />
+            <Pin id={id} name={nameOf(id)} kind={agentMember(id, group).kind} onOpen={cardEnv.open} />
           </span>
         ))}
       </span>
@@ -504,6 +551,7 @@ export default function App() {
     );
 
   return (
+    <CardContext.Provider value={cardEnv}>
     <div className="flex h-full flex-col">
       {error && (
         <Alert status="danger" className="m-2">
@@ -603,6 +651,7 @@ export default function App() {
               unread={viewKey ? (unread.get(viewKey) ?? 0) : 0}
               onBottom={(b) => setBottomKey(b ? viewKey : null)}
               onOpenImage={openImage}
+              onOpenCard={cardEnv.open}
               humanId={data.server.humanId}
               nameOf={nameOf}
               emptyHint={view ? "No messages yet. Say hello." : "No group open."}
@@ -630,6 +679,7 @@ export default function App() {
             onChannelMember={channelMember}
             onAction={moderate}
             onDelete={remove}
+            onOpen={cardEnv.open}
           />
         )}
       </div>
@@ -690,5 +740,6 @@ export default function App() {
         onAdd={(id) => (addFor ? addMember(addFor, id) : Promise.resolve())}
       />
     </div>
+    </CardContext.Provider>
   );
 }
