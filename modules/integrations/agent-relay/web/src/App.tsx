@@ -20,7 +20,7 @@ import MemberList from "./components/MemberList";
 import Composer from "./components/Composer";
 import { Dot, Pin } from "./components/Pin";
 import Gallery, { imagesOf } from "./components/Gallery";
-import { AddMemberDialog, ConfirmDialog, NewChannelDialog, NewGroupDialog, RenameGroupDialog, SpawnDialog } from "./components/dialogs";
+import { AddAgentDialog, ConfirmDialog, NewChannelDialog, NewGroupDialog, RenameGroupDialog } from "./components/dialogs";
 import { CardContext, channelKey, dmQuery, favicon, isListed, threadKey, type CardContextValue, type CardSendResult } from "./lib";
 import { useTheme } from "./theme";
 
@@ -154,7 +154,6 @@ export default function App() {
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<GroupInfo | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GroupInfo | null>(null);
-  const [spawnFor, setSpawnFor] = useState<string | null>(null);
   const [addFor, setAddFor] = useState<string | null>(null);
   const [spawnOptions, setSpawnOptions] = useState<SpawnOptionsResponse | null>(null);
   const [attaches, setAttaches] = useState<Record<string, string>>(readAttach);
@@ -570,7 +569,7 @@ export default function App() {
             onSelect={setView}
             onNewChannel={setNewChannelFor}
             onNewGroup={() => setNewGroupOpen(true)}
-            onSpawn={setSpawnFor}
+            onAdd={setAddFor}
             onRenameGroup={setRenameTarget}
             onDeleteGroup={setDeleteTarget}
             footer={
@@ -674,7 +673,6 @@ export default function App() {
             candidates={candidates}
             attaches={attaches}
             groupLabel={group.name || group.id}
-            canAdd={(data.roster ?? []).some((r) => r.kind !== "human" && !group.members.some((m) => m.id === r.id))}
             onAddMember={() => setAddFor(group.id)}
             onChannelMember={channelMember}
             onAction={moderate}
@@ -716,15 +714,7 @@ export default function App() {
         }}
         onClose={() => setDeleteTarget(null)}
       />
-      <SpawnDialog
-        open={!!spawnFor}
-        groupLabel={spawnFor ? groupLabel(spawnFor) : ""}
-        options={spawnOptions}
-        onLoadOptions={loadSpawnOptions}
-        onClose={() => setSpawnFor(null)}
-        onSpawn={async (input) => (spawnFor ? spawnAgent(spawnFor, input) : { id: "", attach: "" })}
-      />
-      <AddMemberDialog
+      <AddAgentDialog
         open={!!addFor}
         groupLabel={addFor ? groupLabel(addFor) : ""}
         candidates={(data?.roster ?? [])
@@ -736,8 +726,11 @@ export default function App() {
             groups: r.groups,
             groupNames: Object.fromEntries((data?.groups ?? []).map((g) => [g.id, g.name || g.id])),
           }))}
-        onClose={() => setAddFor(null)}
+        options={spawnOptions}
+        onLoadOptions={loadSpawnOptions}
         onAdd={(id) => (addFor ? addMember(addFor, id) : Promise.resolve())}
+        onSpawn={async (input) => (addFor ? spawnAgent(addFor, input) : { id: "", attach: "" })}
+        onClose={() => setAddFor(null)}
       />
     </div>
     </CardContext.Provider>

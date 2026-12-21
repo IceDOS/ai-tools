@@ -12,7 +12,6 @@ export default function MemberList({
   candidates,
   attaches,
   groupLabel,
-  canAdd,
   onAddMember,
   onChannelMember,
   onAction,
@@ -26,7 +25,6 @@ export default function MemberList({
   // Attach commands for agents spawned from this browser, keyed by id.
   attaches: Record<string, string>;
   groupLabel: string;
-  canAdd: boolean;
   onAddMember: () => void;
   onChannelMember: (member: Member, action: "add" | "remove") => void;
   onAction: (member: Member, action: "pause" | "resume" | "kick" | "ban" | "unban") => void;
@@ -43,7 +41,6 @@ export default function MemberList({
           size="sm"
           variant="ghost"
           className="ml-auto"
-          isDisabled={!canAdd}
           onPress={onAddMember}
           aria-label={`Add an agent to ${groupLabel}`}
         >

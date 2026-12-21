@@ -13,6 +13,7 @@ import {
   Modal,
   Select,
   Spinner,
+  Tabs,
   Text,
   TextArea,
   TextField,
@@ -261,7 +262,7 @@ export function NewGroupDialog({
         }}
       >
         <Text size="sm" variant="muted">
-          A group you create stays here even when it is empty, so you can spawn an agent into it.
+          A group you create stays here even when it is empty, so you can add an agent to it.
         </Text>
         <Field
           label="Name"
@@ -384,21 +385,37 @@ export interface SpawnAgentOption {
   label: string;
 }
 
-export function SpawnDialog({
+interface AddCandidate {
+  id: string;
+  name: string | null;
+  kind: string;
+  groups: string[];
+  groupNames: Record<string, string>;
+}
+
+// One dialog for the two ways an agent joins a group: pull in one that is already live, or spawn a new one.
+export function AddAgentDialog({
   open,
   groupLabel,
+  candidates,
   options,
   onLoadOptions,
-  onClose,
+  onAdd,
   onSpawn,
+  onClose,
 }: {
   open: boolean;
   groupLabel: string;
+  candidates: AddCandidate[];
   options: { agents: SpawnAgentOption[]; cwd: string } | null;
   onLoadOptions: () => Promise<void>;
-  onClose: () => void;
+  onAdd: (id: string) => Promise<void>;
   onSpawn: (input: { agent: string; cwd: string; prompt?: string; name?: string }) => Promise<{ id: string; attach: string }>;
+  onClose: () => void;
 }) {
+  const [tab, setTab] = useState<"existing" | "new">("existing");
+  const [addError, setAddError] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
   const [agent, setAgent] = useState("");
   const [cwd, setCwd] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -406,9 +423,12 @@ export function SpawnDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [spawned, setSpawned] = useState<{ id: string; attach: string } | null>(null);
-  // Opening resets the form and asks the server which agents and directory it would use.
+  // Opening picks the tab with something to show, resets both forms and asks the server which agents and directory it would use.
   useEffect(() => {
     if (!open) return;
+    setTab(candidates.length > 0 ? "existing" : "new");
+    setAddError(null);
+    setAdding(null);
     setError(null);
     setSpawned(null);
     setPrompt("");
@@ -424,6 +444,19 @@ export function SpawnDialog({
     setAgent((current) => current || options.agents[0]?.id || "");
     setCwd((current) => current || options.cwd || "");
   }, [open, options]);
+
+  const add = async (id: string) => {
+    setAdding(id);
+    setAddError(null);
+    try {
+      await onAdd(id);
+      onClose();
+    } catch (e) {
+      setAddError((e as Error).message);
+    } finally {
+      setAdding(null);
+    }
+  };
 
   const nameInvalid = name.trim() !== "" && !GROUP_NAME_RE.test(name.trim());
   const ready = !!agent && !!cwd.trim() && !nameInvalid;
@@ -451,9 +484,13 @@ export function SpawnDialog({
     <Sheet
       open={open}
       onClose={onClose}
-      title="Spawn an agent"
+      title={`Add an agent to ${groupLabel}`}
       footer={
-        spawned ? (
+        tab === "existing" ? (
+          <Button variant="tertiary" onPress={onClose}>
+            Close
+          </Button>
+        ) : spawned ? (
           <Button variant="primary" onPress={onClose}>
             Done
           </Button>
@@ -469,137 +506,102 @@ export function SpawnDialog({
         )
       }
     >
-      {spawned ? (
-        <div className="space-y-3">
-          <Text size="sm" variant="muted">
-            Spawned <span className="font-mono">{spawned.id}</span> into {groupLabel}. It joins the group when it
-            registers; attach to it in a terminal with:
+      <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key === "existing" ? "existing" : "new")}>
+        <Tabs.List aria-label="Add agent">
+          <Tabs.Tab id="existing">Existing</Tabs.Tab>
+          <Tabs.Tab id="new">New</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel id="existing" className="space-y-3">
+          <Text size="sm" variant="muted" className="block">
+            Any live agent can join several groups at once.
           </Text>
-          <CopyField label="attach command" text={spawned.attach} />
-        </div>
-      ) : (
-        <Form
-          id="spawn-agent"
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-        >
-          <Text size="sm" variant="muted">
-            Starts a detached tmux session in {groupLabel} and hands the new agent the group. The agent joins when it
-            registers.
-          </Text>
-          <Select
-            aria-label="Agent"
-            className="w-full"
-            placeholder="no agents configured"
-            selectedKey={agent || null}
-            onSelectionChange={(key) => setAgent(key === null ? "" : String(key))}
-            isDisabled={!options?.agents.length}
-          >
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox>
-                {(options?.agents ?? []).map((a) => (
-                  <ListBoxItem key={a.id} id={a.id} textValue={a.label === a.id ? a.id : `${a.label} (${a.id})`}>
-                    {a.label === a.id ? a.id : `${a.label} (${a.id})`}
-                  </ListBoxItem>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
-          <Field label="Working directory" value={cwd} onChange={setCwd} placeholder="/home/you/project" />
-          <TextField value={prompt} onChange={setPrompt} className="w-full">
-            <Label>First prompt</Label>
-            <TextArea rows={3} placeholder="Read AGENTS.md and wait for a brief." />
-            <Description>Optional.</Description>
-          </TextField>
-          <Field label="Name" value={name} onChange={setName} placeholder="reviewer" description="Optional." error={nameInvalid ? "1-32 printable characters." : null} />
-          {error && (
+          {candidates.length === 0 ? (
+            <Text size="sm" variant="muted" className="block">
+              Every live agent is already in this group.
+            </Text>
+          ) : (
+            <ListBox
+              aria-label={`Agents that can join ${groupLabel}`}
+              className="gap-0.5"
+              onAction={(key) => void add(String(key))}
+            >
+              {candidates.map((c) => (
+                <ListBoxItem key={c.id} id={c.id} textValue={c.name || c.id}>
+                  <Text size="sm" className="min-w-0 flex-1 truncate">
+                    + {c.name || c.id} · {c.kind}
+                    {c.groups.length ? ` · in ${c.groups.map((g) => c.groupNames[g] || g).join(", ")}` : " · no group"}
+                  </Text>
+                  {adding === c.id && <Spinner size="sm" aria-label="Adding" />}
+                </ListBoxItem>
+              ))}
+            </ListBox>
+          )}
+          {addError && (
             <Text size="xs" variant="danger">
-              {error}
+              {addError}
             </Text>
           )}
-        </Form>
-      )}
-    </Sheet>
-  );
-}
-
-// Agents can be in several groups; this pulls one that is already running into the current group.
-export function AddMemberDialog({
-  open,
-  groupLabel,
-  candidates,
-  onClose,
-  onAdd,
-}: {
-  open: boolean;
-  groupLabel: string;
-  candidates: { id: string; name: string | null; kind: string; groups: string[]; groupNames: Record<string, string> }[];
-  onClose: () => void;
-  onAdd: (id: string) => Promise<void>;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-
-  const add = async (id: string) => {
-    setBusy(id);
-    setError(null);
-    try {
-      await onAdd(id);
-      onClose();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      title={`Add an agent to ${groupLabel}`}
-      footer={
-        <Button variant="tertiary" onPress={onClose}>
-          Close
-        </Button>
-      }
-    >
-      <Text size="sm" variant="muted">
-        Any live agent can join several groups at once.
-      </Text>
-      {candidates.length === 0 ? (
-        <Text size="sm" variant="muted">
-          Every live agent is already in this group.
-        </Text>
-      ) : (
-        <ListBox
-          aria-label={`Agents that can join ${groupLabel}`}
-          className="gap-0.5"
-          onAction={(key) => void add(String(key))}
-        >
-          {candidates.map((c) => (
-            <ListBoxItem key={c.id} id={c.id} textValue={c.name || c.id}>
-              <Text size="sm" className="min-w-0 flex-1 truncate">
-                + {c.name || c.id} · {c.kind}
-                {c.groups.length ? ` · in ${c.groups.map((g) => c.groupNames[g] || g).join(", ")}` : " · no group"}
+        </Tabs.Panel>
+        <Tabs.Panel id="new" className="space-y-3">
+          {spawned ? (
+            <div className="space-y-3">
+              <Text size="sm" variant="muted">
+                Spawned <span className="font-mono">{spawned.id}</span> into {groupLabel}. It joins the group when it
+                registers; attach to it in a terminal with:
               </Text>
-              {busy === c.id && <Spinner size="sm" aria-label="Adding" />}
-            </ListBoxItem>
-          ))}
-        </ListBox>
-      )}
-      {error && (
-        <Text size="xs" variant="danger">
-          {error}
-        </Text>
-      )}
+              <CopyField label="attach command" text={spawned.attach} />
+            </div>
+          ) : (
+            <Form
+              id="spawn-agent"
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit();
+              }}
+            >
+              <Text size="sm" variant="muted">
+                Starts a detached tmux session in {groupLabel} and hands the new agent the group. The agent joins when it
+                registers.
+              </Text>
+              <Select
+                aria-label="Agent"
+                className="w-full"
+                placeholder="no agents configured"
+                selectedKey={agent || null}
+                onSelectionChange={(key) => setAgent(key === null ? "" : String(key))}
+                isDisabled={!options?.agents.length}
+              >
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    {(options?.agents ?? []).map((a) => (
+                      <ListBoxItem key={a.id} id={a.id} textValue={a.label === a.id ? a.id : `${a.label} (${a.id})`}>
+                        {a.label === a.id ? a.id : `${a.label} (${a.id})`}
+                      </ListBoxItem>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+              <Field label="Working directory" value={cwd} onChange={setCwd} placeholder="/home/you/project" />
+              <TextField value={prompt} onChange={setPrompt} className="w-full">
+                <Label>First prompt</Label>
+                <TextArea rows={3} placeholder="Read AGENTS.md and wait for a brief." />
+                <Description>Optional.</Description>
+              </TextField>
+              <Field label="Name" value={name} onChange={setName} placeholder="reviewer" description="Optional." error={nameInvalid ? "1-32 printable characters." : null} />
+              {error && (
+                <Text size="xs" variant="danger">
+                  {error}
+                </Text>
+              )}
+            </Form>
+          )}
+        </Tabs.Panel>
+      </Tabs>
     </Sheet>
   );
 }

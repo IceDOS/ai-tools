@@ -73,7 +73,7 @@ export default function Sidebar({
   onSelect,
   onNewChannel,
   onNewGroup,
-  onSpawn,
+  onAdd,
   onRenameGroup,
   onDeleteGroup,
   footer,
@@ -84,7 +84,7 @@ export default function Sidebar({
   onSelect: (v: View) => void;
   onNewChannel: (gid: string) => void;
   onNewGroup: () => void;
-  onSpawn: (gid: string) => void;
+  onAdd: (gid: string) => void;
   onRenameGroup: (group: GroupInfo) => void;
   onDeleteGroup: (group: GroupInfo) => void;
   footer: React.ReactNode;
@@ -171,14 +171,14 @@ export default function Sidebar({
                 <Menu
                   label={`${group.name || group.id} actions`}
                   items={[
-                    { id: "spawn", label: "Spawn agent" },
+                    { id: "add", label: "Add agent" },
                     { id: "channel", label: "New channel", disabled: channelsPending },
                     { id: "rename", label: "Rename" },
                     { id: "delete", label: "Delete group", danger: true },
                   ]}
                   onAction={(a) =>
-                    a === "spawn"
-                      ? onSpawn(group.id)
+                    a === "add"
+                      ? onAdd(group.id)
                       : a === "channel"
                         ? onNewChannel(group.id)
                         : a === "rename"

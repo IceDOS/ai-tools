@@ -5,7 +5,7 @@ export function liveCount(g: GroupInfo): number {
   return g.members.filter((m) => m.alive && m.kind !== "human").length;
 }
 
-// A group someone created stays listed even when it is empty: the user needs it to spawn into.
+// A group someone created stays listed even when it is empty: the user needs it to add an agent to.
 export function isListed(g: GroupInfo, openGid?: string): boolean {
   return liveCount(g) > 0 || g.explicit || g.id === openGid;
 }
