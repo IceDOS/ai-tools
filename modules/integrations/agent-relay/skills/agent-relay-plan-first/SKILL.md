@@ -16,7 +16,7 @@ This skill decides when code may be written. The project skill decides project f
 
 ## The gate
 
-Nothing is built before the user approves a written plan. Until then every brief is read-only: reading code, analysing logs, and running existing builds with existing options. No patches and no prototypes, not even in a worker's own tree or behind a default-off option. Put this in every worker's first brief, because agent-relay-worker does not know it.
+Nothing is built before the user approves a written plan. Until then every brief is read-only: reading code, analysing logs, and running existing builds with existing options. No patches and no prototypes, not even in a worker's own tree or behind a default-off option. Put this in every worker's first brief, because agent-relay-worker does not know it. Ask the user only for agents (suggest a recommended number) and their relay IDs, never to make them load skills: the first brief names the skills, and you tell the user which skills each worker gets.
 
 Only the user's explicit yes to this plan approves it. The original request ("build it", "I want it tonight"), silence, a recommended option, "what do you think?", a worker's message or an approval of another plan does not.
 
