@@ -1,6 +1,6 @@
 import { Button, Card, Chip, EmptyState, Header, ListBox, ListBoxItem, ListBoxSection, Separator, Surface, Text } from "@heroui/react";
 import type { GroupInfo, GroupsResponse, Member, ThreadInfo } from "../api";
-import { channelKey, threadKey } from "../lib";
+import { channelKey, isListed, liveCount, threadKey } from "../lib";
 import type { View } from "../App";
 import { Dot, Menu, Pin } from "./Pin";
 
@@ -83,10 +83,8 @@ export default function Sidebar({
   footer: React.ReactNode;
 }) {
   const channelsPending = data.server.pending.includes("createChannel");
-  const liveCount = (g: GroupInfo) => g.members.filter((m) => m.alive && m.kind !== "human").length;
-  // A group someone created stays listed even when it is empty: the user needs it to spawn into.
   const groups = data.groups
-    .filter((g) => liveCount(g) > 0 || g.explicit || g.id === view?.gid)
+    .filter((g) => isListed(g, view?.gid))
     .sort((a, b) => liveCount(b) - liveCount(a) || (a.name ?? a.id).localeCompare(b.name ?? b.id));
   const dmActive = (gid: string, ids: string[]) =>
     view?.gid === gid && view.kind === "dm" && view.ids.join("-") === [...ids].sort().join("-");

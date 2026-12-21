@@ -21,7 +21,7 @@ import Composer from "./components/Composer";
 import { Dot, Pin } from "./components/Pin";
 import Gallery, { imagesOf } from "./components/Gallery";
 import { AddMemberDialog, ConfirmDialog, NewChannelDialog, NewGroupDialog, RenameGroupDialog, SpawnDialog } from "./components/dialogs";
-import { channelKey, dmQuery, threadKey } from "./lib";
+import { channelKey, dmQuery, favicon, isListed, threadKey } from "./lib";
 import { useTheme } from "./theme";
 
 export type View =
@@ -465,6 +465,18 @@ export default function App() {
       : withYou
         ? `You ↔ ${name(view.ids[0])}`
         : view.ids.map(name).join(" ↔ ");
+  // Only groups the sidebar lists: unread in a hidden one could never be cleared.
+  const listed = data ? counts({ ...data, groups: data.groups.filter((g) => isListed(g, view?.gid)) }) : {};
+  const unreadTotal = Object.keys(listed).reduce((sum, key) => sum + (unread.get(key) ?? 0), 0);
+  const place = group && view ? ` ${group.name || group.id}@${view.kind === "channel" ? view.name : view.ids.map(name).join(" ↔ ")}` : "";
+  const tabTitle = `${unreadTotal ? `(${unreadTotal}) ` : ""}${place}`;
+  useEffect(() => {
+    document.title = tabTitle;
+  }, [tabTitle]);
+  useEffect(() => {
+    document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href = favicon(unreadTotal);
+  }, [unreadTotal]);
+
   const total = viewKey ? all[viewKey] : undefined;
   const subtitle = group
     ? (total !== undefined ? `${total} message${total === 1 ? "" : "s"} · ` : "") +
