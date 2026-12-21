@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import ext from "../pi-extension.ts";
-import { tmpRelay } from "./helpers.ts";
+import { tmpRelay, tmpRoot } from "./helpers.ts";
+import { readLive, readTool } from "../live.ts";
 import { owedReminder } from "../tools.ts";
+
+const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
+const path = process.getBuiltinModule("node:path") as typeof import("node:path");
 
 function fakePi() {
   const handlers: Record<string, Function[]> = {};
@@ -20,7 +24,7 @@ function fakePi() {
   const ctx = {
     hasUI: true,
     cwd: "/proj",
-    sessionManager: { getSessionName: () => "planner", getCwd: () => "/proj" },
+    sessionManager: { getSessionName: () => "planner", getCwd: () => "/proj", getSessionId: () => "pi-session-1" },
     isIdle: () => state.idle,
     ui: { notify: () => {}, setStatus: (k: string, v?: string) => (statuses[k] = v) },
   };
@@ -61,9 +65,10 @@ function fakeClock() {
   };
 }
 
-async function setup(ackMs?: number, probeMs?: number) {
+async function setup(ackMs?: number, probeMs?: number, configure?: (f: ReturnType<typeof fakePi>) => void) {
   const { relay } = tmpRelay(new Set([process.pid, 200]));
   const f = fakePi();
+  configure?.(f);
   const clock = fakeClock();
   ext(f.pi as any, () => relay, ackMs, probeMs, clock);
   await f.fire("session_start", {});
@@ -510,4 +515,129 @@ test("a nudge turn is not injected a second time", async () => {
   const out: any = await t.fire("before_provider_request", { payload: next });
   assert.equal(out.messages.at(-1).content, owedReminder(t.relay, t.me.id));
   await t.fire("session_shutdown");
+});
+
+test("Pi agent_start and agent_settled drive busy", async () => {
+  const t = await setup();
+  await t.fire("agent_start");
+  assert.equal(t.relay.get(t.me.id)!.agent?.busy, true);
+  await t.fire("agent_settled");
+  assert.equal(t.relay.get(t.me.id)!.agent?.busy, false);
+  await t.fire("session_shutdown");
+});
+
+test("Pi tool records use the session ID with process.pid, details follow the allowlist, and end/shutdown clear it", async () => {
+  const prevState = process.env.AGENT_TITLE_STATE_DIR;
+  const stateDir = tmpRoot("relay-title-");
+  process.env.AGENT_TITLE_STATE_DIR = stateDir;
+  const t = await setup();
+  try {
+    assert.equal(t.me.session, "pi-session-1");
+    await t.fire("tool_execution_start", {
+      toolCallId: "call-1",
+      toolName: "bash",
+      args: { command: "curl -H 'Authorization: x'", description: "Fetch\nstatus" },
+    });
+    const rec = readTool("pi-session-1", { AGENT_TITLE_STATE_DIR: stateDir });
+    assert.ok(rec);
+    assert.equal(rec.tool, "bash");
+    assert.equal(rec.detail, undefined);
+    assert.equal(rec.id, "call-1");
+    assert.equal(rec.pid, process.pid);
+    assert.ok(Math.abs(rec.start_ts - Date.now() / 1000) < 10);
+    const raw = fs.readFileSync(path.join(stateDir, "tools", "pi-session-1.json"), "utf8");
+    assert.doesNotMatch(raw, /Authorization/);
+    assert.doesNotMatch(raw, /curl/);
+
+    await t.fire("tool_execution_end", { toolCallId: "call-1", toolName: "bash" });
+    assert.equal(readTool("pi-session-1", { AGENT_TITLE_STATE_DIR: stateDir }), undefined);
+
+    await t.fire("tool_execution_start", { toolCallId: "call-2", toolName: "read", args: { path: "/a/b/c.ts" } });
+    assert.equal(readTool("pi-session-1", { AGENT_TITLE_STATE_DIR: stateDir })?.detail, "c.ts");
+    await t.fire("tool_execution_start", {
+      toolCallId: "call-3",
+      toolName: "subagent",
+      args: { description: "Review\nthis", prompt: "secret prompt" },
+    });
+    const subRaw = fs.readFileSync(path.join(stateDir, "tools", "pi-session-1.json"), "utf8");
+    assert.equal(readTool("pi-session-1", { AGENT_TITLE_STATE_DIR: stateDir })?.detail, "Review this");
+    assert.doesNotMatch(subRaw, /secret prompt/);
+    await t.fire("tool_execution_start", {
+      toolCallId: "call-4",
+      toolName: "mcp__server__tool",
+      args: { description: "leak", path: "/secret/leak" },
+    });
+    assert.equal(readTool("pi-session-1", { AGENT_TITLE_STATE_DIR: stateDir })?.detail, undefined);
+
+    await t.fire("session_shutdown");
+    assert.equal(readTool("pi-session-1", { AGENT_TITLE_STATE_DIR: stateDir }), undefined);
+  } finally {
+    await t.fire("session_shutdown");
+    if (prevState === undefined) delete process.env.AGENT_TITLE_STATE_DIR;
+    else process.env.AGENT_TITLE_STATE_DIR = prevState;
+    fs.rmSync(t.relay.root + "-live", { recursive: true, force: true });
+  }
+});
+
+test("Pi model, raw provider, thinking level and whole-number context reach the live file; null percent omits contextPct", async () => {
+  let level = "medium";
+  const prevState = process.env.AGENT_TITLE_STATE_DIR;
+  const stateDir = tmpRoot("relay-title-");
+  process.env.AGENT_TITLE_STATE_DIR = stateDir;
+  const t = await setup(undefined, undefined, (f) => {
+    f.ctx.model = { id: "claude-sonnet-4-5", provider: "anthropic" } as any;
+    f.ctx.getContextUsage = () => ({ tokens: 1000, contextWindow: 200000, percent: 42.6 });
+    (f.pi as any).getThinkingLevel = () => level;
+  });
+  try {
+    const live = readLive(t.relay.root, t.me.id);
+    assert.ok(live);
+    assert.equal(live.effort, "medium");
+    level = "high";
+    await t.fire("thinking_level_select", { level: "high", previousLevel: "medium" });
+    assert.equal(readLive(t.relay.root, t.me.id)?.effort, "high");
+    assert.equal(live.model, "claude-sonnet-4-5");
+    assert.equal(live.provider, "anthropic");
+    assert.equal(live.contextPct, 43);
+
+    t.ctx.model = { id: "gemini-3-pro", provider: "google-antigravity" } as any;
+    t.ctx.getContextUsage = () => ({ tokens: null, contextWindow: 200000, percent: null });
+    await t.fire("model_select", { model: t.ctx.model, previousModel: undefined, source: "set" });
+    const next = readLive(t.relay.root, t.me.id);
+    assert.ok(next);
+    assert.equal(next.model, "gemini-3-pro");
+    assert.equal(next.provider, "google-antigravity");
+    assert.equal("contextPct" in next, false);
+  } finally {
+    await t.fire("session_shutdown");
+    if (prevState === undefined) delete process.env.AGENT_TITLE_STATE_DIR;
+    else process.env.AGENT_TITLE_STATE_DIR = prevState;
+    fs.rmSync(t.relay.root + "-live", { recursive: true, force: true });
+  }
+});
+
+
+test("Pi syncLive survives a throwing getContextUsage", async () => {
+  const prevState = process.env.AGENT_TITLE_STATE_DIR;
+  const stateDir = tmpRoot("relay-title-");
+  process.env.AGENT_TITLE_STATE_DIR = stateDir;
+  const t = await setup(undefined, undefined, (f) => {
+    f.ctx.model = { id: "claude-sonnet-4-5", provider: "anthropic" } as any;
+    f.ctx.getContextUsage = () => {
+      throw new Error("usage unavailable");
+    };
+  });
+  try {
+    const live = readLive(t.relay.root, t.me.id);
+    assert.ok(live);
+    assert.equal(live.model, "claude-sonnet-4-5");
+    assert.equal(live.provider, "anthropic");
+    assert.equal("contextPct" in live, false);
+  } finally {
+    await t.fire("session_shutdown");
+    if (prevState === undefined) delete process.env.AGENT_TITLE_STATE_DIR;
+    else process.env.AGENT_TITLE_STATE_DIR = prevState;
+    fs.rmSync(t.relay.root + "-live", { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
 });

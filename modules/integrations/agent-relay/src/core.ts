@@ -2,6 +2,7 @@ const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
 const crypto = process.getBuiltinModule("node:crypto") as typeof import("node:crypto");
 const { spawn } = process.getBuiltinModule("node:child_process") as typeof import("node:child_process");
+import { dropLive } from "./live.ts";
 
 export type Kind = "pi" | "claude" | "agy" | "script" | "opencode" | "human";
 
@@ -12,6 +13,8 @@ export interface SessionRecord {
   cwd: string;
   scope?: string;
   name?: string;
+  // Short one-line description of current work, set by relay_rename about.
+  about?: string;
   // Every group this session is in; `group` is the pre-A7 single-group field, read once and never written.
   groups?: string[];
   group?: string;
@@ -459,6 +462,11 @@ const previewOf = (text: string): string => {
   const one = text.replace(/\s+/g, " ").trim();
   return one.length > PREVIEW_CHARS ? `${one.slice(0, PREVIEW_CHARS - 3)}...` : one;
 };
+
+// One line, control characters flattened, cut to the card's limit.
+function flattenAbout(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120).trim();
+}
 
 // The session an answer to m goes to: a script that asked (reply) keeps its own id, one acting for an
 // agent answers to that agent, and a script with neither cannot be answered at all.
@@ -1048,13 +1056,16 @@ export class Relay {
       // A pin held by a live session in another process stays with it.
       // An agent's own session title is not pinned: it can change, and the agent passes it every time.
       if (input.session && !pinned) this.writePin(input.kind, input.session, existing.id, saved ?? (input.name ? undefined : existing.name));
-      return this.update(existing.id, {
+      const sessionChanged = existing.session !== undefined && input.session !== undefined && input.session !== existing.session;
+      const updated = this.update(existing.id, {
         cwd: input.cwd,
         ...(input.scope ? { scope: input.scope } : {}),
         ...(name ? { name } : {}),
         ...(input.agent ? { agent: { ...existing.agent, ...input.agent } } : {}),
         ...(input.session ? { session: input.session } : {}),
       });
+      // A new conversation's old description would mislead, so a session change drops it.
+      return sessionChanged && updated.about !== undefined ? this.setAbout(existing.id, "") : updated;
     }
     const pinnedId = input.session ? this.readPin(input.kind, input.session) : undefined;
     let id = pinnedId && !liveIds.has(pinnedId) ? pinnedId : "";
@@ -1137,6 +1148,21 @@ export class Relay {
     return this.setName(id, name);
   }
 
+  // An empty or blank string clears the description.
+  setAbout(id: string, raw: string): SessionRecord {
+    const about = flattenAbout(raw);
+    this.self(id);
+    const file = this.p("sessions", `${id}.json`);
+    return this.lock(file, () => {
+      const cur = this.readSession(file);
+      if (!cur) throw new RelayError(`session ${id} is not registered`);
+      const { about: _old, ...rest } = cur;
+      const next: SessionRecord = about ? { ...rest, about } : rest;
+      this.write(file, next);
+      return next;
+    });
+  }
+
   protected nameClash(id: string, name: string, gids: string[]): SessionRecord | undefined {
     return this.sessions().find(
       (s) => s.id !== id && s.name?.toLowerCase() === name.toLowerCase() && this.groupsOf(s.id).some((g) => gids.includes(g)),
@@ -1164,6 +1190,18 @@ export class Relay {
     });
   }
 
+  // Only a state change writes the record, so a hook firing repeatedly stays quiet.
+  setBusy(id: string, busy: boolean): void {
+    this.self(id);
+    const file = this.p("sessions", `${id}.json`);
+    this.lock(file, () => {
+      const cur = this.readSession(file);
+      if (!cur) throw new RelayError(`session ${id} is not registered`);
+      if (cur.agent?.busy === busy) return;
+      this.write(file, { ...cur, agent: { ...cur.agent, busy, busyAt: this.now().getTime() } });
+    });
+  }
+
   unregister(id: string): void {
     const r = this.readSession(this.p("sessions", `${id}.json`));
     if (r) this.forget(r);
@@ -1180,6 +1218,7 @@ export class Relay {
     }
     const seat = r.groups ?? [];
     try {
+      dropLive(this.root, r.id);
       for (const gid of seat) this.leaveEvent(r.id, reason, { gid, kind: r.kind, name: r.name });
       this.abandon(r);
       fs.rmSync(this.p("inbox", r.id), { recursive: true, force: true });

@@ -46,6 +46,9 @@ export function runHook(
       } catch {
         text = stdin;
       }
+      try {
+        relay.setBusy(rec!.id, true);
+      } catch {}
       const isRelay = text.includes(RELAY_PREFIX) || /<channel\b/i.test(text);
       if (!isRelay) relay.markHuman(rec!.id);
       // UserPromptSubmit adds plain stdout to Claude's context, so the owed list rides along here.
@@ -55,10 +58,27 @@ export function runHook(
     case "claude-stop": {
       if (!rec) return "";
       const due = nudgeDue(relay, rec.id, (rec.agent?.nudged as string[] | undefined) ?? []);
-      if (!due) return "";
+      if (!due) {
+        try {
+          relay.setBusy(rec.id, false);
+        } catch {}
+        return "";
+      }
       relay.updateAgent(rec.id, { nudged: due.ids });
       // Claude Code blocks a stop with this shape and hands the reason back to the model.
       return JSON.stringify({ decision: "block", reason: due.text });
+    }
+    case "claude-stop-failure":
+    case "claude-interrupt": {
+      try {
+        followClaude(JSON.parse(stdin));
+      } catch {}
+      if (rec) {
+        try {
+          relay.setBusy(rec.id, false);
+        } catch {}
+      }
+      return "";
     }
     case "agy-session-start": {
       let conversationId: string | undefined;

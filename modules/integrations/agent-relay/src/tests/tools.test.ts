@@ -403,3 +403,27 @@ test("a reply never gets suppressed as a duplicate of an earlier send", () => {
   assert.match(runTool(relay, b.id, 10, "relay_send", { to: "aaaa1", text: "on it", in_reply_to: q }), /^sent to aaaa1 as [0-9a-f]{4}$/);
   assert.deepEqual(relay.owed(b.id), []);
 });
+
+test("relay_rename accepts about alone, keeps the name, and requires one of the two", () => {
+  const { relay, a, b } = clocked();
+  const rename = TOOLS.find((t) => t.name === "relay_rename")!;
+  assert.deepEqual(rename.inputSchema.required, []);
+  assert.ok("about" in rename.inputSchema.properties);
+  runTool(relay, a.id, 10, "relay_rename", { name: "Planner" });
+  assert.match(runTool(relay, a.id, 10, "relay_rename", { about: "Testing things" }), /Testing things/);
+  assert.equal(relay.get(a.id)?.name, "Planner");
+  assert.equal(relay.get(a.id)?.about, "Testing things");
+  assert.throws(() => runTool(relay, b.id, 10, "relay_rename", {}), RelayError);
+  runTool(relay, a.id, 10, "relay_rename", { about: "" });
+  assert.equal(relay.get(a.id)?.about, undefined);
+});
+
+test("relay_peers prints the description after the name", () => {
+  const { relay, a, b } = clocked();
+  runTool(relay, a.id, 10, "relay_rename", { name: "Planner", about: "planning the card" });
+  const out = runTool(relay, b.id, 10, "relay_peers", {});
+  const peer = out.split("\n").find((l) => l.includes("aaaa1"))!;
+  assert.match(peer, /pi aaaa1 "Planner" \(planning the card\)/);
+  const own = runTool(relay, a.id, 10, "relay_peers", {});
+  assert.match(own, /^you: pi aaaa1 "Planner" \(planning the card\)/);
+});

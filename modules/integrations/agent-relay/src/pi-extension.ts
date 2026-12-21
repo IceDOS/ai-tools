@@ -1,6 +1,7 @@
 import { Relay, formatMessage, readConfig, type Message, type Watcher } from "./core.ts";
 import { INSTRUCTIONS, TOOLS, owedReminder, peersText, runTool } from "./tools.ts";
 import { nudgeDue } from "./owed.ts";
+import { clearTool, detailFor, parseAccounts, saveTool, writeLive } from "./live.ts";
 
 // pi cannot remove a queued follow-up, so a batch counts as delivered only when its message reaches a run.
 const ACK_MS = 5000;
@@ -69,6 +70,37 @@ export default function (
   let probeTimer: any;
   // Owed ids already nudged in this session, so a model that chooses not to answer cannot loop.
   let nudged: string[] = [];
+  let selfSession = "";
+
+  const DESCRIBED: Record<string, string> = { subagent: "description", task: "description" };
+  const FILES: Record<string, string> = { read: "path", write: "path", edit: "path" };
+
+  const syncLive = (ctx: any, model?: any) => {
+    if (!relay || !selfId) return;
+    const m = model ?? ctx?.model;
+    const rec: { model?: string; provider?: string; contextPct?: number; effort?: string } = {};
+    if (typeof m?.id === "string" && m.id) rec.model = m.id;
+    if (typeof m?.provider === "string" && m.provider) rec.provider = m.provider;
+    try {
+      const effort = pi.getThinkingLevel?.();
+      if (typeof effort === "string" && effort) rec.effort = effort;
+    } catch {}
+    try {
+      const pct = ctx?.getContextUsage?.()?.percent;
+      if (typeof pct === "number" && Number.isFinite(pct)) rec.contextPct = pct;
+    } catch {}
+    if (!Object.keys(rec).length) return;
+    try {
+      writeLive(relay.root, selfId, rec);
+    } catch {}
+  };
+
+  const setBusy = (busy: boolean) => {
+    if (!relay || !selfId) return;
+    try {
+      relay.setBusy(selfId, busy);
+    } catch {}
+  };
 
   // ⇄ abc12@team,g1f9 +2 (id, groups, peers): past two groups the rest are a count.
   const status = () => {
@@ -227,6 +259,8 @@ export default function (
     uiBusy = false;
     nudged = [];
     relay = relayFactory();
+    selfSession = ctx.sessionManager?.getSessionId?.() || "";
+    const accounts = parseAccounts(process.env.AI_ACCOUNT_TAGS);
     const rec = relay.register({
       kind: "pi",
       pid: process.pid,
@@ -234,11 +268,13 @@ export default function (
       id: process.env.AGENT_RELAY_ID,
       name: ctx.sessionManager?.getSessionName?.() || undefined,
       session: ctx.sessionManager?.getSessionId?.() || undefined,
+      ...(Object.keys(accounts).length ? { agent: { accounts } } : {}),
     });
     selfId = rec.id;
     watcher?.close();
     watcher = relay.watch(selfId, deliver);
     status();
+    syncLive(ctx);
     await watcher.drain();
   });
 
@@ -252,7 +288,9 @@ export default function (
     if (e?.message?.role === "custom" && e.message.customType === "relay") ack();
   });
 
-  pi.on("message_end", async (e: any) => {
+  pi.on("message_end", async (e: any, ctx: any) => {
+    lastCtx = ctx;
+    syncLive(ctx);
     const m = e?.message;
     if (m?.role !== "assistant") return;
     // "aborted" is a user cancel, not an unavailable model.
@@ -260,11 +298,24 @@ export default function (
     if (!errored) modelAlive();
   });
 
-  pi.on("tool_execution_start", async () => {
+  pi.on("tool_execution_start", async (e: any) => {
     toolPhase = true;
+    if (!selfSession || typeof e?.toolName !== "string") return;
+    try {
+      saveTool(selfSession, {
+        tool: e.toolName,
+        start_ts: Date.now() / 1000,
+        id: e.toolCallId,
+        pid: process.pid,
+        detail: detailFor(e.toolName, e.args, DESCRIBED, FILES),
+      });
+    } catch {}
   });
 
-  pi.on("tool_execution_end", async () => {
+  pi.on("tool_execution_end", async (e: any) => {
+    try {
+      if (selfSession) clearTool(selfSession, e?.toolCallId);
+    } catch {}
     await watcher?.drain();
   });
 
@@ -272,16 +323,24 @@ export default function (
     toolPhase = false;
   });
 
-  pi.on("agent_end", async () => {
+  pi.on("agent_end", async (_e: any, ctx: any) => {
+    lastCtx = ctx;
     settling = true;
+    syncLive(ctx);
   });
 
-  pi.on("agent_start", async () => {
+  pi.on("agent_start", async (_e: any, ctx: any) => {
+    lastCtx = ctx;
     settling = false;
+    setBusy(true);
+    syncLive(ctx);
   });
 
-  pi.on("agent_settled", async (e: any) => {
+  pi.on("agent_settled", async (e: any, ctx: any) => {
+    lastCtx = ctx;
     toolPhase = false;
+    setBusy(false);
+    syncLive(ctx);
     // A steer that never reached the model was dropped with the queue; the inbox still has it.
     if (steered && inFlight.length) inFlight = [];
     steered = false;
@@ -298,6 +357,16 @@ export default function (
     pi.sendMessage({ customType: "relay", content: due.text, display: true }, { triggerTurn: true });
   });
 
+  pi.on("model_select", async (e: any, ctx: any) => {
+    lastCtx = ctx;
+    syncLive(ctx, e?.model);
+  });
+
+  pi.on("thinking_level_select", async (_e: any, ctx: any) => {
+    lastCtx = ctx;
+    syncLive(ctx);
+  });
+
   pi.on("ui_prompt_start", async () => {
     uiBusy = true;
   });
@@ -312,6 +381,10 @@ export default function (
   });
 
   pi.on("session_shutdown", async () => {
+    try {
+      if (selfSession) clearTool(selfSession);
+    } catch {}
+    selfSession = "";
     watcher?.close();
     watcher = undefined;
     clearAck();

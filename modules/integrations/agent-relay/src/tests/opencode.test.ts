@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Relay } from "../core.ts";
 import { createPlugin } from "../opencode/index.ts";
-import { tmpRelay } from "./helpers.ts";
+import { tmpRelay, tmpRoot } from "./helpers.ts";
+import { readLive, readTool } from "../live.ts";
 import { owedReminder } from "../tools.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
@@ -486,4 +487,292 @@ test("session idle nudges once per owed id", async (t) => {
 
   await fake.triggerHook("experimental.idle", { sessionID: "s-root-1" });
   assert.equal(fake.syntheticCalls.filter((c) => c.text === reminder).length, 1, "one nudge per owed id");
+});
+
+test("opencode root prompt sets busy, subagent idle keeps it, root idle clears busy and tool; tool uses root ID; model live", async (t) => {
+  const prevState = process.env.AGENT_TITLE_STATE_DIR;
+  const stateDir = tmpRoot("relay-title-");
+  process.env.AGENT_TITLE_STATE_DIR = stateDir;
+  const { relay } = tmpRelay(new Set([process.pid, 200]));
+  const fake = fakeOpencode([
+    { id: "s-root-1", parentID: undefined },
+    { id: "s-child-1", parentID: "s-root-1" },
+  ]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  try {
+    await fake.triggerHook("context", { sessionID: "s-root-1", system: [] });
+    const me = relay.sessions().find((s) => s.scope === "s-root-1")!;
+    await fake.triggerHook("prompt", { sessionID: "s-root-1", prompt: { text: "human prompt" } });
+    assert.equal(relay.get(me.id)!.agent?.busy, true);
+
+    await fake.triggerHook("model.request", {
+      sessionID: "s-root-1",
+      agent: "build",
+      model: { id: "claude-sonnet-4-5", providerID: "anthropic" },
+    });
+    const live = readLive(relay.root, me.id);
+    assert.ok(live);
+    assert.equal(live.model, "claude-sonnet-4-5");
+    assert.equal(live.provider, "anthropic");
+
+    await fake.triggerHook("tool:execute.before", {
+      sessionID: "s-child-1",
+      tool: "read",
+      id: "call-1",
+      input: { path: "/a/b/c.ts" },
+    });
+    const rec = readTool("s-root-1", { AGENT_TITLE_STATE_DIR: stateDir });
+    assert.ok(rec);
+    assert.equal(rec.tool, "read");
+    assert.equal(rec.detail, "c.ts");
+    assert.equal(rec.id, "call-1");
+    assert.equal(rec.pid, process.pid);
+    assert.equal(readTool("s-child-1", { AGENT_TITLE_STATE_DIR: stateDir }), undefined);
+
+    await fake.triggerHook("experimental.idle", { sessionID: "s-child-1" });
+    assert.equal(relay.get(me.id)!.agent?.busy, true);
+    assert.ok(readTool("s-root-1", { AGENT_TITLE_STATE_DIR: stateDir }));
+
+    await fake.triggerHook("experimental.idle", { sessionID: "s-root-1" });
+    assert.equal(relay.get(me.id)!.agent?.busy, false);
+    assert.equal(readTool("s-root-1", { AGENT_TITLE_STATE_DIR: stateDir }), undefined);
+  } finally {
+    if (typeof cleanup === "function") await cleanup();
+    if (prevState === undefined) delete process.env.AGENT_TITLE_STATE_DIR;
+    else process.env.AGENT_TITLE_STATE_DIR = prevState;
+    fs.rmSync(relay.root + "-live", { recursive: true, force: true });
+  }
+});
+
+test("terminal root execution events clear busy and tool; subagent and shutdown do not", async (t) => {
+  const prevState = process.env.AGENT_TITLE_STATE_DIR;
+  const stateDir = tmpRoot("relay-title-");
+  process.env.AGENT_TITLE_STATE_DIR = stateDir;
+  const { relay } = tmpRelay(new Set([process.pid, 200]));
+  const fake = fakeOpencode([
+    { id: "s-root-1", parentID: undefined },
+    { id: "s-child-1", parentID: "s-root-1" },
+  ]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  try {
+    await fake.triggerHook("context", { sessionID: "s-root-1", system: [] });
+    const me = relay.sessions().find((s) => s.scope === "s-root-1")!;
+    const busy = () => relay.get(me.id)!.agent?.busy;
+    const tool = () => readTool("s-root-1", { AGENT_TITLE_STATE_DIR: stateDir });
+    const startTool = async (id: string) => {
+      await fake.triggerHook("tool:execute.before", {
+        sessionID: "s-root-1",
+        tool: "read",
+        id,
+        input: { path: "/a/b/c.ts" },
+      });
+      assert.ok(tool());
+    };
+
+    await fake.triggerHook("prompt", { sessionID: "s-root-1", prompt: { text: "human prompt" } });
+    await startTool("call-fail");
+    fake.emitEvent({ type: "session.execution.failed", data: { sessionID: "s-root-1" } });
+    await until(() => busy() === false && tool() === undefined);
+    assert.equal(busy(), false);
+    assert.equal(tool(), undefined);
+
+    await fake.triggerHook("prompt", { sessionID: "s-root-1", prompt: { text: "human prompt" } });
+    await startTool("call-child");
+    fake.emitEvent({ type: "session.execution.failed", data: { sessionID: "s-child-1" } });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(busy(), true, "subagent failure keeps root busy");
+    assert.ok(tool(), "subagent failure keeps root tool");
+
+    fake.emitEvent({ type: "session.execution.interrupted", data: { sessionID: "s-root-1", reason: "user" } });
+    await until(() => busy() === false && tool() === undefined);
+    assert.equal(busy(), false);
+    assert.equal(tool(), undefined);
+
+    await fake.triggerHook("prompt", { sessionID: "s-root-1", prompt: { text: "human prompt" } });
+    await startTool("call-shutdown");
+    fake.emitEvent({ type: "session.execution.interrupted", data: { sessionID: "s-root-1", reason: "shutdown" } });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(busy(), true, "shutdown does not end the turn");
+    assert.ok(tool(), "shutdown keeps root tool");
+  } finally {
+    if (typeof cleanup === "function") await cleanup();
+    if (prevState === undefined) delete process.env.AGENT_TITLE_STATE_DIR;
+    else process.env.AGENT_TITLE_STATE_DIR = prevState;
+    for (const dir of [stateDir, relay.root + "-live"]) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("opencode tool details follow the allowlist and never store commands, prompts or MCP args", async (t) => {
+  const prevState = process.env.AGENT_TITLE_STATE_DIR;
+  const stateDir = tmpRoot("relay-title-");
+  process.env.AGENT_TITLE_STATE_DIR = stateDir;
+  const { relay } = tmpRelay(new Set([process.pid]));
+  const fake = fakeOpencode([{ id: "s-root-1", parentID: undefined }]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  try {
+    await fake.triggerHook("context", { sessionID: "s-root-1", system: [] });
+    const get = () => readTool("s-root-1", { AGENT_TITLE_STATE_DIR: stateDir });
+    const raw = () => fs.readFileSync(path.join(stateDir, "tools", "s-root-1.json"), "utf8");
+    await fake.triggerHook("tool:execute.before", {
+      sessionID: "s-root-1",
+      tool: "shell",
+      id: "call-1",
+      input: { command: "curl -H 'Authorization: x'", description: "Fetch\nstatus" },
+    });
+    assert.equal(get()?.detail, "Fetch status");
+    assert.doesNotMatch(raw(), /Authorization/);
+    assert.doesNotMatch(raw(), /curl/);
+
+    await fake.triggerHook("tool:execute.before", {
+      sessionID: "s-root-1",
+      tool: "subagent",
+      id: "call-2",
+      input: { description: "Review\nthis", prompt: "secret prompt" },
+    });
+    assert.equal(get()?.detail, "Review this");
+    assert.doesNotMatch(raw(), /secret prompt/);
+
+    await fake.triggerHook("tool:execute.before", {
+      sessionID: "s-root-1",
+      tool: "read",
+      id: "call-3",
+      input: { path: "/a/b/c.ts" },
+    });
+    assert.equal(get()?.detail, "c.ts");
+
+    await fake.triggerHook("tool:execute.before", {
+      sessionID: "s-root-1",
+      tool: "mcp__server__tool",
+      id: "call-4",
+      input: { description: "leak", path: "/secret/leak" },
+    });
+    assert.equal(get()?.detail, undefined);
+    assert.doesNotMatch(raw(), /leak|secret/);
+
+    await fake.triggerHook("tool:execute.after", { sessionID: "s-root-1", tool: "mcp__server__tool", id: "call-4" });
+    assert.equal(get(), undefined);
+  } finally {
+    if (typeof cleanup === "function") await cleanup();
+    if (prevState === undefined) delete process.env.AGENT_TITLE_STATE_DIR;
+    else process.env.AGENT_TITLE_STATE_DIR = prevState;
+    fs.rmSync(relay.root + "-live", { recursive: true, force: true });
+  }
+});
+
+test("opencode omits agent.accounts even when AI_ACCOUNT_TAGS is set", async (t) => {
+  const prevTags = process.env.AI_ACCOUNT_TAGS;
+  process.env.AI_ACCOUNT_TAGS = "opencode=work";
+  const { relay } = tmpRelay(new Set([process.pid]));
+  const fake = fakeOpencode([{ id: "s-root-1", parentID: undefined }]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  try {
+    await fake.triggerHook("context", { sessionID: "s-root-1", system: [] });
+    const me = relay.sessions().find((s) => s.scope === "s-root-1")!;
+    assert.equal(me.agent?.accounts, undefined);
+    assert.equal(me.agent === undefined || !("accounts" in me.agent), true);
+  } finally {
+    if (typeof cleanup === "function") await cleanup();
+    if (prevTags === undefined) delete process.env.AI_ACCOUNT_TAGS;
+    else process.env.AI_ACCOUNT_TAGS = prevTags;
+  }
+});
+
+
+test("prompt and execute.before survive a throwing setBusy and mark human", async (t) => {
+  const prevState = process.env.AGENT_TITLE_STATE_DIR;
+  const stateDir = tmpRoot("relay-title-");
+  process.env.AGENT_TITLE_STATE_DIR = stateDir;
+  const { relay } = tmpRelay(new Set([process.pid, 200]));
+  const fake = fakeOpencode([{ id: "s-root-1", parentID: undefined }]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  try {
+    await fake.triggerHook("context", { sessionID: "s-root-1", system: [] });
+    const me = relay.sessions().find((s) => s.scope === "s-root-1")!;
+    const peer = relay.register({ kind: "claude", pid: 200, cwd: "/b", id: "bbbb2" });
+    relay.link(me.id, peer.id);
+    assert.equal(sendHop(relay, me.id, peer.id), 1);
+    assert.equal(sendHop(relay, me.id, peer.id), 2);
+
+    const real = relay.setBusy.bind(relay);
+    relay.setBusy = (id, busy) => {
+      real(id, busy);
+      throw new Error("setBusy failed");
+    };
+    await fake.triggerHook("prompt", { sessionID: "s-root-1", prompt: { text: "human prompt" } });
+    assert.equal(relay.get(me.id)!.agent?.busy, true);
+    assert.equal(sendHop(relay, me.id, peer.id), 1, "prompt still marks the human turn");
+
+    await fake.triggerHook("tool:execute.before", {
+      sessionID: "s-root-1",
+      tool: "read",
+      id: "call-1",
+      input: { path: "/a/b/c.ts" },
+    });
+    assert.equal(readTool("s-root-1", { AGENT_TITLE_STATE_DIR: stateDir })?.detail, "c.ts");
+  } finally {
+    if (typeof cleanup === "function") await cleanup();
+    if (prevState === undefined) delete process.env.AGENT_TITLE_STATE_DIR;
+    else process.env.AGENT_TITLE_STATE_DIR = prevState;
+    for (const dir of [stateDir, relay.root + "-live"]) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("model.request and execute.before resolve when registration fails", async (t) => {
+  const { relay } = tmpRelay(new Set([process.pid, 200]));
+  const fake = fakeOpencode([{ id: "s-root-1", parentID: undefined }]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  try {
+    relay.register = () => {
+      throw new Error("register failed");
+    };
+    await fake.triggerHook("model.request", {
+      sessionID: "s-root-1",
+      model: { id: "claude-sonnet-4-5", providerID: "anthropic" },
+    });
+    await fake.triggerHook("tool:execute.before", {
+      sessionID: "s-root-1",
+      tool: "read",
+      id: "call-1",
+      input: { path: "/a/b/c.ts" },
+    });
+  } finally {
+    if (typeof cleanup === "function") await cleanup();
+    fs.rmSync(relay.root + "-live", { recursive: true, force: true });
+  }
+});
+
+test("idle delivery survives a throwing setBusy and does not nudge a second time", async (t) => {
+  const { relay } = tmpRelay(new Set([process.pid, 200]));
+  const fake = fakeOpencode([{ id: "s-root-1", parentID: undefined }]);
+  const plugin = createPlugin(() => relay);
+  const cleanup = await plugin.setup(fake.ctx);
+  try {
+    await fake.triggerHook("context", { sessionID: "s-root-1", system: [] });
+    const me = relay.sessions().find((s) => s.scope === "s-root-1")!;
+    const peer = relay.register({ kind: "claude", pid: 200, cwd: "/b", id: "bbbb2" });
+    relay.link(me.id, peer.id);
+    owe(relay, peer.id, me.id, "please answer");
+    relay.send(peer.id, me.id, "turn mail", 10);
+
+    const real = relay.setBusy.bind(relay);
+    let calls = 0;
+    relay.setBusy = (id, busy) => {
+      calls++;
+      real(id, busy);
+      if (calls === 1) throw new Error("setBusy failed");
+    };
+    await fake.triggerHook("experimental.idle", { sessionID: "s-root-1" });
+    assert.equal(fake.syntheticCalls.length, 1, "delivery is not followed by a nudge run");
+    assert.match(fake.syntheticCalls[0].text, /turn mail/);
+    assert.equal(relay.get(me.id)!.agent?.busy, true);
+  } finally {
+    if (typeof cleanup === "function") await cleanup();
+    fs.rmSync(relay.root + "-live", { recursive: true, force: true });
+  }
 });

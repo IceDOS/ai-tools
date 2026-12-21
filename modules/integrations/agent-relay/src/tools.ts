@@ -1,5 +1,5 @@
 import { ALL, RelayError, describe } from "./core.ts";
-import type { Channel, Group, Relay, StatusRow } from "./core.ts";
+import type { Channel, Group, Relay, SessionRecord, StatusRow } from "./core.ts";
 
 export interface ToolDef {
   name: string;
@@ -22,6 +22,7 @@ export const INSTRUCTIONS =
   "A [relay from relay ...] line says a peer joined or left; nothing to answer. " +
   "Scripts can notify this session with icedos ai relay send, run, or ask; messages starting with [relay from script ...] come from a script, not the user or a peer. " +
   "Once you know your role in a group, call relay_rename with it (\"Planner\", \"Graphics\"). " +
+  "relay_rename also takes about, a short plain line on your current work; empty clears it and secrets never go in it. " +
   "relay_send returns a short message id; relay_status tells you whether a peer's agent actually received it. " +
   "Pass supersedes when a message replaces your own earlier one, cancels when it revokes it, and in_reply_to when answering one; check relay_status instead of resending. " +
   "Pass expects_reply when you need an answer: the receiver owes a reply and it stays listed until answered or dismissed. " +
@@ -107,11 +108,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: "relay_rename",
     description:
-      "Set your display name to your role in the group, e.g. \"Planner\" or \"Graphics\". Peers and the user see it instead of your ID and can send to it.",
+      "Set your display name to your role in the group, e.g. \"Planner\" or \"Graphics\". Peers and the user see it instead of your ID and can send to it. Set about to a short plain line on your current work; empty clears it and never put secrets in it.",
     inputSchema: {
       type: "object",
-      properties: { name: { type: "string", description: "1-32 letters, digits, spaces or . _ + -" } },
-      required: ["name"],
+      properties: {
+        name: { type: "string", description: "1-32 letters, digits, spaces or . _ + -" },
+        about: { type: "string", description: "One line on your current work, 120 characters at most; empty clears it" },
+      },
+      required: [],
     },
   },
 ];
@@ -139,6 +143,8 @@ function statusLine(r: StatusRow): string {
 }
 
 const who = (id: string, name?: string): string => name ?? id;
+
+const withAbout = (s: SessionRecord): string => `${describe(s)}${s.about ? ` (${s.about})` : ""}`;
 
 // The no-arg relay_status: what still needs an answer, what arrived, and what I sent.
 export function statusText(relay: Relay, selfId: string): string {
@@ -183,7 +189,7 @@ export function peersText(relay: Relay, selfId: string): string {
   const me = relay.get(selfId);
   if (!me) throw new RelayError("this session is not registered with agent-relay");
   const unread = relay.unread(selfId);
-  const lines = [`you: ${describe(me)}${relay.paused(selfId) ? " (paused)" : ""}`];
+  const lines = [`you: ${withAbout(me)}${relay.paused(selfId) ? " (paused)" : ""}`];
   const mine = relay.groupsOf(selfId);
   if (!mine.length) {
     lines.push("not linked to any session; ask the user for a peer relay ID and call relay_link");
@@ -196,7 +202,7 @@ export function peersText(relay: Relay, selfId: string): string {
     lines.push(`${describeGroup(g)}${g.explicit ? " (created)" : ""}:${here.length ? "" : " no live peers"}`);
     for (const p of here) {
       lines.push(
-        `- ${describe(p)} cwd=${p.cwd}${p.parent ? ` parent=${p.parent.id}` : ""}${unread[p.id] ? ` ${unread[p.id]} unread` : ""}${relay.paused(p.id) ? " (paused)" : ""}`,
+        `- ${withAbout(p)} cwd=${p.cwd}${p.parent ? ` parent=${p.parent.id}` : ""}${unread[p.id] ? ` ${unread[p.id]} unread` : ""}${relay.paused(p.id) ? " (paused)" : ""}`,
       );
     }
     const chans = relay.channelsOf(g.id, selfId);
@@ -316,8 +322,19 @@ export function runTool(relay: Relay, selfId: string, hopLimit: number, name: st
       if (id) return relay.status(selfId, id).map(statusLine).join("\n");
       return statusText(relay, selfId);
     }
-    case "relay_rename":
-      return `you are now ${describe(relay.rename(selfId, str(args.name, "name")))}`;
+    case "relay_rename": {
+      const hasName = args.name !== undefined && args.name !== null;
+      const hasAbout = args.about !== undefined && args.about !== null;
+      if (!hasName && !hasAbout) throw new RelayError("relay_rename needs a name or an about");
+      let rec: SessionRecord | undefined;
+      if (hasName) rec = relay.rename(selfId, str(args.name, "name"));
+      if (hasAbout) {
+        if (typeof args.about !== "string") throw new RelayError("about must be a string");
+        rec = relay.setAbout(selfId, args.about);
+      }
+      const out = rec!;
+      return `you are now ${describe(out)}${out.about ? ` (${out.about})` : ""}`;
+    }
     default:
       throw new RelayError(`unknown tool ${name}`);
   }

@@ -28,6 +28,7 @@ function startServer(root: string, kind: "claude" | "agy" | "opencode", extraEnv
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "relay-mcp-home-"));
   const env = { ...process.env, AGENT_RELAY_ROOT: root, HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), ...extraEnv };
   delete (env as Record<string, string | undefined>).AGENT_RELAY_ID;
+  if (!("AI_ACCOUNT_TAGS" in extraEnv)) delete (env as Record<string, string | undefined>).AI_ACCOUNT_TAGS;
   const proc = spawn(process.execPath, [serverPath, kind], { env, stdio: ["pipe", "pipe", "pipe"] });
   const queue: Line[] = [];
   const waiters: Waiter[] = [];
@@ -259,5 +260,36 @@ test("agy: pinned reuse via MCP server", async () => {
   } finally {
     s2.close();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("claude and agy MCP servers register agent.accounts from AI_ACCOUNT_TAGS and omit it without", async () => {
+  for (const kind of ["claude", "agy"] as const) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "relay-mcp-acct-"));
+    const relay = relayAt(root);
+    const server = startServer(root, kind, { AI_ACCOUNT_TAGS: "claude=work,antigravity=home" });
+    try {
+      await server.request(1, "initialize");
+      const rec = await eventually(() => relay.sessions().find((s) => s.kind === kind), Boolean);
+      assert.ok(rec);
+      assert.deepEqual(rec.agent?.accounts, { claude: "work", antigravity: "home" });
+    } finally {
+      server.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+
+    const root2 = fs.mkdtempSync(path.join(os.tmpdir(), "relay-mcp-noacct-"));
+    const relay2 = relayAt(root2);
+    const server2 = startServer(root2, kind);
+    try {
+      await server2.request(1, "initialize");
+      const rec2 = await eventually(() => relay2.sessions().find((s) => s.kind === kind), Boolean);
+      assert.ok(rec2);
+      assert.equal(rec2.agent?.accounts, undefined);
+      assert.equal(rec2.agent === undefined || !("accounts" in rec2.agent), true);
+    } finally {
+      server2.close();
+      fs.rmSync(root2, { recursive: true, force: true });
+    }
   }
 });

@@ -174,7 +174,12 @@
                   Service = {
                     ExecStart = "${pkg}/bin/agent-relay-web --port ${toString cfg.web.port}";
                     # spawn runs tmux, which is on no system PATH and missing from a unit's env.
-                    Environment = [ "AGENT_RELAY_TMUX=${pkgs.tmux}/bin/tmux" ];
+                    Environment = [
+                      "AGENT_RELAY_TMUX=${pkgs.tmux}/bin/tmux"
+                    ]
+                    ++ lib.optional (has "alimit") "AGENT_RELAY_ALIMIT=${
+                      lib.getExe (pkgs.callPackage ../alimit/package.nix { })
+                    }";
                     Restart = "no";
                   };
                 };
@@ -207,6 +212,26 @@
                         {
                           type = "command";
                           command = "${pkg}/bin/agent-relay-hook claude-stop";
+                        }
+                      ];
+                    }
+                  ];
+                  settings.hooks.Interrupt = [
+                    {
+                      hooks = [
+                        {
+                          type = "command";
+                          command = "${pkg}/bin/agent-relay-hook claude-interrupt";
+                        }
+                      ];
+                    }
+                  ];
+                  settings.hooks.StopFailure = [
+                    {
+                      hooks = [
+                        {
+                          type = "command";
+                          command = "${pkg}/bin/agent-relay-hook claude-stop-failure";
                         }
                       ];
                     }

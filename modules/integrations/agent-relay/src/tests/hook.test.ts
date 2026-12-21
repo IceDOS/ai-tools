@@ -397,3 +397,65 @@ test("agy-stop continues once per owed id", () => {
   assert.match(out.reason, new RegExp(short));
   assert.equal(runHook("agy-stop", "{}", relay, 300, {}), "{}", "one continue per owed id");
 });
+
+test("claude-prompt sets busy and claude-stop clears it unless it blocks", () => {
+  const { relay, a, c } = claudeAndPi();
+  runHook("claude-prompt", JSON.stringify({ prompt: "human prompt" }), relay, 200, {});
+  assert.equal(relay.get(c.id)!.agent?.busy, true);
+  assert.equal(runHook("claude-stop", "{}", relay, 200, {}), "");
+  assert.equal(relay.get(c.id)!.agent?.busy, false);
+
+  runHook("claude-prompt", JSON.stringify({ prompt: "human prompt" }), relay, 200, {});
+  assert.equal(relay.get(c.id)!.agent?.busy, true);
+  owe(relay, a.id, c.id, "please answer");
+  const out = JSON.parse(runHook("claude-stop", "{}", relay, 200, {}));
+  assert.equal(out.decision, "block");
+  assert.equal(relay.get(c.id)!.agent?.busy, true, "a blocked stop leaves the turn working");
+  assert.equal(runHook("claude-stop", "{}", relay, 200, {}), "");
+  assert.equal(relay.get(c.id)!.agent?.busy, false);
+});
+
+test("claude-interrupt clears busy and prints nothing", () => {
+  const { relay, c } = claudeAndPi();
+  runHook("claude-prompt", JSON.stringify({ prompt: "human prompt" }), relay, 200, {});
+  assert.equal(relay.get(c.id)!.agent?.busy, true);
+  const out = runHook("claude-interrupt", JSON.stringify({ session_id: "conv-esc", source: "user" }), relay, 200, {});
+  assert.equal(out, "");
+  assert.equal(relay.findByPid([200], ["claude"])!.agent?.busy, false);
+});
+
+
+test("claude-stop-failure uses the interrupt clearing path", () => {
+  const { relay, c } = claudeAndPi();
+  runHook("claude-prompt", JSON.stringify({ prompt: "human prompt" }), relay, 200, {});
+  assert.equal(relay.get(c.id)!.agent?.busy, true);
+  const out = runHook("claude-stop-failure", JSON.stringify({ session_id: "conv-api", error: "rate_limit" }), relay, 200, {});
+  assert.equal(out, "");
+  assert.equal(relay.findByPid([200], ["claude"])!.agent?.busy, false);
+});
+
+test("claude hooks stay best-effort when setBusy throws", () => {
+  const { relay, a, c } = claudeAndPi();
+  const real = relay.setBusy.bind(relay);
+  relay.setBusy = (id, busy) => {
+    real(id, busy);
+    throw new Error("setBusy failed");
+  };
+  assert.equal(sendHop(relay, c.id, a.id), 1);
+  assert.equal(sendHop(relay, c.id, a.id), 2);
+  const short = owe(relay, a.id, c.id, "please answer");
+  const out = runHook("claude-prompt", JSON.stringify({ prompt: "human prompt" }), relay, 200, {});
+  assert.equal(out, `${owedReminder(relay, c.id)}\n`);
+  assert.match(out, new RegExp(short));
+  assert.equal(sendHop(relay, c.id, a.id), 1, "prompt still marks the human turn");
+  assert.equal(relay.get(c.id)!.agent?.busy, true);
+
+  const blocked = JSON.parse(runHook("claude-stop", "{}", relay, 200, {}));
+  assert.equal(blocked.decision, "block");
+  assert.equal(runHook("claude-stop", "{}", relay, 200, {}), "");
+  assert.equal(relay.get(c.id)!.agent?.busy, false);
+
+  runHook("claude-prompt", JSON.stringify({ prompt: "human prompt" }), relay, 200, {});
+  assert.equal(runHook("claude-interrupt", JSON.stringify({ session_id: "conv-esc", source: "user" }), relay, 200, {}), "");
+  assert.equal(relay.get(c.id)!.agent?.busy, false);
+});

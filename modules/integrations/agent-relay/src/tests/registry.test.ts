@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { ancestors, readConfig } from "../core.ts";
+import { Relay, ancestors, readConfig } from "../core.ts";
 import { tmpRelay, tmpRoot } from "./helpers.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
@@ -236,4 +236,73 @@ test("a reconnecting session does not take back a name a live peer now holds", (
   const back = relay.register({ kind: "claude", pid: 100, cwd: "/a", session: "s1" });
   assert.equal(back.id, a.id);
   assert.equal(back.name, undefined);
+});
+
+test("setAbout flattens to one line, caps at 120 and clears on empty", () => {
+  const { relay, root } = tmpRelay();
+  const r = relay.register({ kind: "pi", pid: 100, cwd: "/x" });
+  assert.equal(relay.setAbout(r.id, "a\nb\u0007  c").about, "a b c");
+  assert.equal(relay.setAbout(r.id, "x".repeat(200)).about, "x".repeat(120));
+  assert.equal(relay.get(r.id)?.about, "x".repeat(120));
+  const cleared = relay.setAbout(r.id, "");
+  assert.equal(cleared.about, undefined);
+  assert.ok(!("about" in (cleared as unknown as Record<string, unknown>)));
+  const raw = JSON.parse(fs.readFileSync(path.join(root, "sessions", `${r.id}.json`), "utf8"));
+  assert.ok(!("about" in raw));
+});
+
+test("registering the same process with another session drops about; the same session keeps it", () => {
+  const { relay } = tmpRelay();
+  const a = relay.register({ kind: "claude", pid: 100, cwd: "/x", session: "s1" });
+  relay.setAbout(a.id, "working on tests");
+  const same = relay.register({ kind: "claude", pid: 100, cwd: "/x", session: "s1" });
+  assert.equal(same.id, a.id);
+  assert.equal(same.about, "working on tests");
+  const moved = relay.register({ kind: "claude", pid: 100, cwd: "/x", session: "s2" });
+  assert.equal(moved.id, a.id);
+  assert.equal(moved.about, undefined);
+  assert.equal(relay.get(a.id)?.about, undefined);
+});
+
+test("setBusy writes only on a change and stamps busyAt", () => {
+  const root = tmpRoot("relay-busy-");
+  const stateDir = path.join(root, "state");
+  let t = Date.parse("2026-11-11T10:00:00Z");
+  const alive = new Set([100]);
+  class CountingRelay extends Relay {
+    writes = 0;
+    protected override write(file: string, data: unknown): void {
+      this.writes++;
+      super.write(file, data);
+    }
+  }
+  const relay = new CountingRelay({ root, stateDir, isAlive: (p) => alive.has(p), now: () => new Date(t), ancestorsOf: (p) => [p] });
+  const r = relay.register({ kind: "pi", pid: 100, cwd: "/x" });
+  relay.writes = 0;
+  relay.setBusy(r.id, true);
+  assert.equal(relay.writes, 1);
+  const first = relay.get(r.id)!.agent?.busyAt;
+  assert.equal(first, t);
+  t += 5000;
+  relay.setBusy(r.id, true);
+  assert.equal(relay.writes, 1);
+  assert.equal(relay.get(r.id)!.agent?.busyAt, first);
+  relay.setBusy(r.id, false);
+  assert.equal(relay.writes, 2);
+  assert.equal(relay.get(r.id)!.agent?.busy, false);
+  assert.equal(relay.get(r.id)!.agent?.busyAt, t);
+  assert.throws(() => relay.setBusy("fffff", true), /not registered/);
+});
+
+test("about survives when the session is only learned later", () => {
+  const { relay, alive } = tmpRelay();
+  const r = relay.register({ kind: "agy", pid: 100, cwd: "/x" });
+  relay.setAbout(r.id, "investigating card");
+  const learned = relay.register({ kind: "agy", pid: 100, cwd: "/x", session: "conv-1" });
+  assert.equal(learned.session, "conv-1");
+  assert.equal(learned.about, "investigating card");
+  const switched = relay.register({ kind: "agy", pid: 100, cwd: "/x", session: "conv-2" });
+  assert.equal(switched.about, undefined);
+  assert.equal(relay.get(r.id)?.about, undefined);
+  assert.ok(alive.has(100));
 });

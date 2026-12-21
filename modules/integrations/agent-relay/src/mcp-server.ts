@@ -1,6 +1,7 @@
 import { Relay, ancestors, formatMessage, readConfig, type Kind, type Message, type Watcher } from "./core.ts";
 import { McpServer } from "./mcp.ts";
 import { INSTRUCTIONS, TOOLS, runTool } from "./tools.ts";
+import { parseAccounts } from "./live.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
@@ -111,12 +112,14 @@ function main(kind: Kind) {
   const session =
     (kind === "claude" ? process.env.CLAUDE_CODE_SESSION_ID : kind === "agy" ? agySessionId(pid) : undefined) ||
     undefined;
+  const accounts = parseAccounts(process.env.AI_ACCOUNT_TAGS);
   const rec = relay.register({
     kind,
     pid,
     cwd: agentCwd(pid),
     id: process.env.AGENT_RELAY_ID,
     session,
+    ...(Object.keys(accounts).length ? { agent: { accounts } } : {}),
   });
   const injected: Message[] = [];
   let id = rec.id;

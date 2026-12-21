@@ -2,12 +2,16 @@ import { CONTINUE_HINT } from "../hook.ts";
 import { nudgeDue } from "../owed.ts";
 import { owedReminder } from "../tools.ts";
 import { ID_RE, RELAY_PREFIX, Relay, formatMessage, writeAtomic, type Message, type SessionRecord, type Watcher } from "../core.ts";
+import { clearTool, detailFor, saveTool, writeLive } from "../live.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
 
 const PROBE_MS = 60_000;
 const PROBE_MAX_MS = 600_000;
+
+const DESCRIBED: Record<string, string> = { shell: "description", subagent: "description", task: "description" };
+const FILES: Record<string, string> = { read: "path", write: "path", edit: "path" };
 
 type Clock = { setTimeout: (fn: () => void, ms: number) => any; clearTimeout: (h: any) => void };
 
@@ -141,7 +145,9 @@ export function createPlugin(
         entry.awaitingRead = [...entry.awaitingRead, ...batch];
         entry.inFlight = [];
         if (probing) probing = false;
-        relay.updateAgent(entry.relayId, { busy: true, busyAt: Date.now() });
+        try {
+          relay.setBusy(entry.relayId, true);
+        } catch {}
         return false;
       };
 
@@ -230,15 +236,52 @@ export function createPlugin(
         const rootId = await resolveRoot(event.sessionID);
         if (event.sessionID !== rootId) return;
         const entry = await ensureRootSession(rootId);
+        try {
+          relay.setBusy(entry.relayId, true);
+        } catch {}
         const text = event.prompt?.text ?? "";
         const isRelay = text.includes(RELAY_PREFIX) || /<channel\b/i.test(text);
         if (!isRelay) relay.markHuman(entry.relayId);
+      });
+
+      // Model and provider live on model.request; OpenCode exposes no context percentage.
+      await ctx.session.hook("model.request", async (event: any) => {
+        if (!event?.sessionID) return;
+        try {
+          const rootId = await resolveRoot(event.sessionID);
+          if (event.sessionID !== rootId) return;
+          const entry = await ensureRootSession(rootId);
+          const model = event.model;
+          const rec: { model?: string; provider?: string } = {};
+          if (typeof model?.id === "string" && model.id) rec.model = model.id;
+          if (typeof model?.providerID === "string" && model.providerID) rec.provider = model.providerID;
+          if (!Object.keys(rec).length) return;
+          writeLive(relay.root, entry.relayId, rec);
+        } catch {}
+      });
+
+      await ctx.tool.hook("execute.before", async (event: any) => {
+        if (!event?.sessionID || typeof event.tool !== "string" || !event.tool) return;
+        try {
+          const rootId = await resolveRoot(event.sessionID);
+          await ensureRootSession(rootId);
+          saveTool(rootId, {
+            tool: event.tool,
+            start_ts: Date.now() / 1000,
+            id: event.id,
+            pid: process.pid,
+            detail: detailFor(event.tool, event.input, DESCRIBED, FILES),
+          });
+        } catch {}
       });
 
       // Steer pending messages between tool calls.
       await ctx.tool.hook("execute.after", async (event: any) => {
         if (!event?.sessionID) return;
         const rootId = await resolveRoot(event.sessionID);
+        try {
+          clearTool(rootId, event.id);
+        } catch {}
         const entry = rootSessions.get(rootId);
         if (entry) await entry.watcher.drain();
       });
@@ -247,6 +290,10 @@ export function createPlugin(
       await ctx.session.hook("experimental.idle", async (event: any) => {
         if (!event?.sessionID) return;
         const rootId = await resolveRoot(event.sessionID);
+        if (event.sessionID !== rootId) return;
+        try {
+          clearTool(rootId);
+        } catch {}
         const entry = rootSessions.get(rootId);
         if (!entry) return;
 
@@ -271,17 +318,24 @@ export function createPlugin(
             for (const m of batch) relay.delivered(m);
             entry.awaitingRead = [...batch];
             if (probing) probing = false;
+            try {
+              relay.setBusy(entry.relayId, true);
+            } catch {}
             return;
           } catch {}
         }
-        relay.updateAgent(entry.relayId, { busy: false, busyAt: Date.now() });
+        try {
+          relay.setBusy(entry.relayId, false);
+        } catch {}
         // One follow-up turn per owed id; the cap lives in the entry so a replayed idle cannot loop.
         const due = nudgeDue(relay, entry.relayId, entry.nudged);
         if (!due) return;
         entry.nudged = due.ids;
         try {
           await ctx.session.synthetic({ sessionID: entry.rootSessionID, text: due.text, description: "agent-relay", delivery: "steer" });
-          relay.updateAgent(entry.relayId, { busy: true, busyAt: Date.now() });
+          try {
+            relay.setBusy(entry.relayId, true);
+          } catch {}
         } catch {}
       });
 
@@ -290,7 +344,13 @@ export function createPlugin(
       });
 
       const eventStream = ctx.event?.subscribe?.({
-        types: ["session.created", "session.deleted", "session.execution.succeeded", "session.execution.failed"],
+        types: [
+          "session.created",
+          "session.deleted",
+          "session.execution.succeeded",
+          "session.execution.failed",
+          "session.execution.interrupted",
+        ],
         signal: abortCtrl.signal,
       });
       if (eventStream && Symbol.asyncIterator in eventStream) {
@@ -311,6 +371,9 @@ export function createPlugin(
                 if (sid) {
                   const entry = rootSessions.get(sid);
                   if (entry) {
+                    try {
+                      clearTool(sid);
+                    } catch {}
                     entry.watcher.close();
                     relay.unregister(entry.relayId);
                     rootSessions.delete(sid);
@@ -330,10 +393,24 @@ export function createPlugin(
                     }
                   }
                 }
-              } else if (event.type === "session.execution.failed") {
-                holdModel();
-              } else if (event.type === "session.execution.succeeded") {
-                modelAlive();
+              } else if (
+                event.type === "session.execution.failed" ||
+                event.type === "session.execution.succeeded" ||
+                event.type === "session.execution.interrupted"
+              ) {
+                const data = (event as any).data ?? {};
+                if (event.type === "session.execution.failed") holdModel();
+                else if (event.type === "session.execution.succeeded") modelAlive();
+                if (event.type === "session.execution.interrupted" && data.reason === "shutdown") continue;
+                if (typeof data.sessionID !== "string") continue;
+                const entry = rootSessions.get(data.sessionID);
+                if (!entry) continue;
+                try {
+                  clearTool(data.sessionID);
+                } catch {}
+                try {
+                  relay.setBusy(entry.relayId, false);
+                } catch {}
               }
             }
           } catch {}
@@ -343,6 +420,9 @@ export function createPlugin(
       return () => {
         abortCtrl.abort();
         for (const entry of rootSessions.values()) {
+          try {
+            clearTool(entry.rootSessionID);
+          } catch {}
           entry.watcher.close();
         }
         rootSessions.clear();

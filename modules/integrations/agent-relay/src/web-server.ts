@@ -1,4 +1,5 @@
-import { HUMAN_ID, Relay, RelayError, type ChatThread, type DeleteResult, type Group, type HistoryMessage, type Receipt } from "./core.ts";
+import { HUMAN_ID, ID_RE, Relay, RelayError, type ChatThread, type DeleteResult, type Group, type HistoryMessage, type Receipt } from "./core.ts";
+import { buildCard, cardSources } from "./card.ts";
 import { spawn, spawnOptions, type SpawnInput, type SpawnOptions, type SpawnResult } from "./spawn.ts";
 
 const http = process.getBuiltinModule("node:http") as typeof import("node:http");
@@ -375,6 +376,8 @@ export class WebServer {
               id,
               kind: s.kind,
               name: s.name ?? null,
+              about: typeof s.about === "string" && s.about ? s.about : null,
+              busy: typeof s.agent?.busy === "boolean" ? (s.agent.busy as boolean) : null,
               cwd: s.cwd,
               paused: paused.has(id),
               banned: this.relay.isBanned(g.id, id),
@@ -386,6 +389,8 @@ export class WebServer {
               id,
               kind: left?.kind ?? "unknown",
               name: left?.name ?? null,
+              about: null,
+              busy: null,
               cwd: null,
               paused: false,
               banned: this.relay.isBanned(g.id, id),
@@ -671,6 +676,22 @@ export class WebServer {
       }
       const ch = p.match(/^\/api\/channels\/([^/]+)\/([^/]+)$/);
       if (ch && req.method === "DELETE") return this.json(res, 200, this.deleteChannel(ch[1], ch[2]));
+      const card = p.match(/^\/api\/agents\/([^/]+)\/card$/);
+      if (card && req.method === "GET") {
+        let id: string;
+        try {
+          id = decodeURIComponent(card[1]);
+        } catch {
+          throw new HttpError(400, "invalid agent id");
+        }
+        if (!ID_RE.test(id)) throw new HttpError(400, "invalid agent id");
+        const rec = this.relay.get(id);
+        const data = rec
+          ? buildCard(this.relay, id, await cardSources(rec.pid))
+          : buildCard(this.relay, id, { limits: null, panes: [] });
+        if (!data) throw new HttpError(404, `no agent ${id}`);
+        return this.json(res, 200, data);
+      }
       const act = p.match(/^\/api\/agents\/([^/]+)\/(pause|resume|kick|ban|unban)$/);
       if (act && req.method === "POST") {
         const id = decodeURIComponent(act[1]);
