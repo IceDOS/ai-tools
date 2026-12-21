@@ -176,7 +176,8 @@ export default function App() {
     if (!data) return;
     setView((current) => {
       if (current && data.groups.some((g) => g.id === current.gid)) return current;
-      const first = data.groups.find((g) => g.members.some((m) => m.alive && m.kind !== "human")) ?? data.groups[0];
+      // Dead link-made groups stay on disk for /resume; opening one would list it as "empty".
+      const first = data.groups.find((g) => g.members.some((m) => m.alive && m.kind !== "human")) ?? data.groups.find((g) => g.explicit);
       return first ? { gid: first.id, kind: "channel", name: "all" } : null;
     });
   }, [data]);
@@ -283,9 +284,10 @@ export default function App() {
   }, [group, view]);
 
   const items = useMemo(() => {
+    if (!view) return [];
     const merged = [...history, ...sent.filter((s) => !history.some((h) => h.id === s.id))];
     return merged.sort((a, b) => (a.ts ?? "").localeCompare(b.ts ?? ""));
-  }, [history, sent]);
+  }, [history, sent, view]);
 
   const images = useMemo(() => imagesOf(items), [items]);
   const openImage = useCallback(
@@ -591,7 +593,7 @@ export default function App() {
               onOpenImage={openImage}
               humanId={data.server.humanId}
               nameOf={nameOf}
-              emptyHint="No messages yet. Say hello."
+              emptyHint={view ? "No messages yet. Say hello." : "No group open."}
               footer={
                 <Composer
                   placeholder={view ? `Message ${title}` : "Select a channel"}

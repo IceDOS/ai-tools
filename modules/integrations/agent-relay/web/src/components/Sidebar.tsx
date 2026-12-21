@@ -101,7 +101,7 @@ export default function Sidebar({
         </Button>
       </div>
       <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-3">
-        {data.groups.length === 0 && (
+        {groups.length === 0 && (
           <EmptyState className="px-2">No groups yet. Create one with + Group, or link two agents to start one.</EmptyState>
         )}
         {groups.map((group: GroupInfo) => {
