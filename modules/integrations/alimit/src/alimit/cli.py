@@ -434,20 +434,54 @@ def context_pct(payload, compact_window: int | None = None) -> float | None:
     return 100.0 * used / min(limits) if limits else None
 
 
-def model_label(payload) -> str | None:
-    """Thinking level glyph from EFFORT_GLYPHS, then the model name, e.g. "󰣺 Opus 5.5"."""
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _plain_name(value):
+    if not isinstance(value, str):
+        return None
+    text = _ANSI_ESCAPE.sub("", value)
+    text = _CONTROL.sub(" ", text)
+    text = " ".join(text.split())
+    return text or None
+
+
+def _model_level(payload, model):
+    if (payload.get("thinking") or {}).get("enabled") is False:
+        return "off"
+    level = (payload.get("effort") or {}).get("level")
+    if not level and isinstance(model.get("effort"), str):
+        return model["effort"].lower()
+    return level
+
+
+def model_name(payload) -> str | None:
+    """The plain model name, without status-line colour, glyphs or agy's effort suffix."""
+    payload = payload if isinstance(payload, dict) else {}
     model = payload.get("model") or {}
-    name = model.get("display_name") or model.get("id")
+    if not isinstance(model, dict):
+        return None
+    name = _plain_name(model.get("display_name") or model.get("id"))
     if not name:
         return None
-    if (payload.get("thinking") or {}).get("enabled") is False:
-        level = "off"
-    else:
-        level = (payload.get("effort") or {}).get("level")
-    if not level and isinstance(model.get("effort"), str):
+    raw_level = (payload.get("effort") or {}).get("level")
+    thinking_off = (payload.get("thinking") or {}).get("enabled") is False
+    if not thinking_off and not raw_level and isinstance(model.get("effort"), str):
         # Antigravity: model.effort, and the display name repeats it ("Gemini 3.8 Flash (High)")
         level = model["effort"].lower()
-        name = re.sub(r"\s*\(" + re.escape(level) + r"\)$", "", name, flags=re.IGNORECASE)
+        name = re.sub(r"\s*\(" + re.escape(level) + r"\)$", "", name, flags=re.IGNORECASE).strip()
+    return name or None
+
+
+def model_label(payload) -> str | None:
+    """Thinking level glyph from EFFORT_GLYPHS, then the model name, e.g. "󰣺 Opus 5.5"."""
+    payload = payload if isinstance(payload, dict) else {}
+    model = payload.get("model") or {}
+    name = model_name(payload)
+    if not name:
+        return None
+    level = _model_level(payload, model) if isinstance(model, dict) else None
     name = _c(ORANGE, name, True)
     if level in EFFORT_GLYPHS:
         glyph, code = EFFORT_GLYPHS[level]
@@ -693,6 +727,10 @@ def cmd_statusline(args) -> int:
     con = store.connect()
     _record_payload(con, args.agent, payload, now)
     rlist = collect(con, now, providers=_providers(args, {args.agent}), tags=accounts.env_tags())
+    try:
+        relay.write_live({**payload, "provider": args.agent})
+    except Exception:
+        pass
     print(render_prompt(payload, rlist, now, agent=args.agent))
     return 0
 

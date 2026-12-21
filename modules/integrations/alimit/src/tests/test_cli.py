@@ -121,10 +121,35 @@ class TestCmdStatusline(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.con = store.connect(Path(self.tmp.name) / "u.db")
+        self.relay_root = Path(self.tmp.name) / "relay"
+        # In a Nix build the parent is PID 1, which _ancestors skips.
+        ancestors = mock.patch("alimit.relay._ancestors", lambda pid: [pid])
+        ancestors.start()
+        self.addCleanup(ancestors.stop)
+        self.env = mock.patch.dict(os.environ, {"AGENT_RELAY_ROOT": str(self.relay_root)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
 
     def tearDown(self):
         self.con.close()
         self.tmp.cleanup()
+
+    def write_session(self, rid="3f2a9"):
+        d = self.relay_root / "sessions"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{rid}.json").write_text(json.dumps({"id": rid, "kind": "claude", "pid": os.getppid()}))
+
+    def run_statusline(self, payload, agent="claude", live_time=1_700_000_000.0):
+        out = io.StringIO()
+        with mock.patch.object(cli.store, "connect", return_value=self.con), \
+             mock.patch.object(cli, "_now_ms", return_value=1_800_000_000_000), \
+             mock.patch.object(cli, "_git", return_value=None), \
+             mock.patch.object(cli, "_auto_compact_window", return_value=None), \
+             mock.patch.object(cli.relay.time, "time", return_value=live_time), \
+             mock.patch.object(cli.sys, "stdin", io.StringIO(json.dumps(payload))), \
+             mock.patch.object(cli.sys, "stdout", out):
+            code = cli.main(["statusline", "--agent", agent])
+        return code, out.getvalue()
 
     def test_records_live_windows_and_skips_reset_ones(self):
         now_s = 2_000_000_000
@@ -145,6 +170,60 @@ class TestCmdStatusline(unittest.TestCase):
         self.assertEqual(store.windows_present(self.con), ["five_hour"])
         self.assertIn("5h", out.getvalue())
         self.assertIn("31%", out.getvalue())
+
+    def test_statusline_writes_claude_live_json(self):
+        self.write_session()
+        payload = {
+            "workspace": {"current_dir": "/tmp"},
+            "model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"},
+            "effort": {"level": "high"},
+            "context_window": {"used_percentage": 42.6},
+        }
+        code, out = self.run_statusline(payload)
+        self.assertEqual(code, 0)
+        self.assertIn("Opus 5.5", out)
+        raw = (Path(f"{self.relay_root}-live") / "3f2a9.json").read_text()
+        self.assertNotIn("\x1b", raw)
+        self.assertEqual(json.loads(raw), {
+            "model": "Opus 5.5", "provider": "claude", "contextPct": 43, "effort": "high", "ts": 1_700_000_000_000,
+        })
+
+    def test_statusline_writes_antigravity_live_json(self):
+        self.write_session()
+        payload = {
+            "workspace": {"current_dir": "/tmp"},
+            "model": {"id": "gemini-3.8-flash",
+                      "display_name": "Gemini 3.8 Flash (High)", "effort": "High"},
+            "context_window": {"used_percentage": 57.4},
+        }
+        code, out = self.run_statusline(payload, agent="antigravity")
+        self.assertEqual(code, 0)
+        self.assertIn("Gemini 3.8 Flash", out)
+        self.assertEqual(json.loads((Path(f"{self.relay_root}-live") / "3f2a9.json").read_text()), {
+            "model": "Gemini 3.8 Flash", "provider": "antigravity", "contextPct": 57, "effort": "high",
+            "ts": 1_700_000_000_000,
+        })
+
+    def test_unwritable_live_dir_still_prints_the_status_line(self):
+        self.write_session()
+        Path(f"{self.relay_root}-live").write_text("not a directory")
+        payload = {
+            "workspace": {"current_dir": "/tmp"},
+            "model": {"display_name": "Opus 5.5"},
+            "context_window": {"used_percentage": 42},
+        }
+        code, out = self.run_statusline(payload)
+        self.assertEqual(code, 0)
+        self.assertIn("Opus 5.5", out)
+        self.assertIn("alimit: no usage", out)
+
+    def test_model_name_is_plain_and_strips_agy_effort_suffix(self):
+        self.assertEqual(
+            cli.model_name({"model": {"display_name": "\x1b[31mOpus 5.5\x1b[0m\n"}}), "Opus 5.5")
+        self.assertEqual(
+            cli.model_name({"model": {"display_name": "Gemini 3.8 Flash (High)",
+                                      "effort": "High"}}), "Gemini 3.8 Flash")
+        self.assertIsNone(cli.model_name({}))
 
     def test_model_label(self):
         strip = lambda s: re.sub(r"\x1b\[[0-9;]*m", "", s)

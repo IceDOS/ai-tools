@@ -1,4 +1,9 @@
 import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
 
 from alimit import cli, relay
 
@@ -117,3 +122,116 @@ def test_render_prompt_relay(monkeypatch):
     monkeypatch.setattr(cli.relay, "segment", lambda: "relay 3f2a9 · g g1 · 1 peer")
     out = cli.render_prompt({}, [], 0)
     assert "relay 3f2a9 · g g1 · 1 peer" in out
+
+@pytest.fixture(autouse=True)
+def _parent_is_the_agent(monkeypatch):
+    # In a Nix build the parent is PID 1, which _ancestors skips.
+    monkeypatch.setattr(relay, "_ancestors", lambda pid: [pid])
+
+
+def _live_path(root, rid):
+    return Path(f"{root}-live") / f"{rid}.json"
+
+
+def test_write_live_writes_plain_record_with_private_modes(tmp_path, monkeypatch):
+    root = tmp_path / "relay"
+    _rec(root, "3f2a9", os.getppid())
+    monkeypatch.setattr(relay.time, "time", lambda: 1000.0)
+    payload = {
+        "provider": "claude",
+        "model": {"display_name": "\x1b[31mOpus 5.5\x1b[0m", "id": "claude-opus-5-5"},
+        "effort": {"level": "high"},
+        "context_window": {"used_percentage": 42.6},
+    }
+    relay.write_live(payload, root=root)
+    path = _live_path(root, "3f2a9")
+    data = json.loads(path.read_text())
+    assert data == {"model": "Opus 5.5", "provider": "claude", "contextPct": 43, "effort": "high", "ts": 1_000_000}
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_write_live_keeps_ts_for_unchanged_rounded_context(tmp_path, monkeypatch):
+    root = tmp_path / "relay"
+    _rec(root, "3f2a9", os.getppid())
+    now = {"v": 1000.0}
+    monkeypatch.setattr(relay.time, "time", lambda: now["v"])
+    payload = {"provider": "claude", "model": {"display_name": "Opus 5.5"},
+               "context_window": {"used_percentage": 61.6}}
+    relay.write_live(payload, root=root)
+    path = _live_path(root, "3f2a9")
+    first = path.read_text()
+    first_mtime = path.stat().st_mtime_ns
+    now["v"] = 2000.0
+    relay.write_live({**payload, "context_window": {"used_percentage": 62.4}}, root=root)
+    assert path.read_text() == first
+    assert path.stat().st_mtime_ns == first_mtime
+    assert json.loads(first)["ts"] == 1_000_000
+    relay.write_live({**payload, "context_window": {"used_percentage": 63.0}}, root=root)
+    changed = json.loads(path.read_text())
+    assert (changed["contextPct"], changed["ts"]) == (63, 2_000_000)
+    now["v"] = 3000.0
+    relay.write_live({**payload, "model": {"display_name": "Opus 6"},
+                      "context_window": {"used_percentage": 63.0}}, root=root)
+    changed = json.loads(path.read_text())
+    assert (changed["model"], changed["ts"]) == ("Opus 6", 3_000_000)
+
+
+def test_write_live_rounds_context_pct_like_js_math_round(tmp_path, monkeypatch):
+    root = tmp_path / "relay"
+    _rec(root, "3f2a9", os.getppid())
+    monkeypatch.setattr(relay.time, "time", lambda: 1000.0)
+    relay.write_live({"provider": "claude", "model": {"display_name": "M"},
+                      "context_window": {"used_percentage": 62.5}}, root=root)
+    assert json.loads(_live_path(root, "3f2a9").read_text())["contextPct"] == 63
+
+
+def test_write_live_ignores_the_segment_hide_flag(tmp_path, monkeypatch):
+    root = tmp_path / "relay"
+    _rec(root, "3f2a9", os.getppid())
+    monkeypatch.setenv("ALIMIT_RELAY_SEGMENT", "0")
+    assert relay.segment([os.getppid()], root=root) is None
+    relay.write_live({"provider": "claude", "model": {"display_name": "M"},
+                      "context_window": {"used_percentage": 10}}, root=root)
+    assert _live_path(root, "3f2a9").exists()
+
+
+def test_write_live_does_nothing_without_a_session(tmp_path):
+    root = tmp_path / "relay"
+    relay.write_live({"provider": "claude", "model": {"display_name": "M"}}, root=root)
+    assert not (tmp_path / "relay-live").exists()
+
+
+def test_write_live_skips_a_session_without_an_id(tmp_path):
+    root = tmp_path / "relay"
+    d = root / "sessions"
+    d.mkdir(parents=True)
+    (d / "bad.json").write_text(json.dumps({"pid": os.getppid()}))
+    relay.write_live({"provider": "claude", "model": {"display_name": "M"}}, root=root)
+    assert not (tmp_path / "relay-live").exists()
+
+
+def test_write_live_antigravity_sample(tmp_path, monkeypatch):
+    root = tmp_path / "relay"
+    _rec(root, "3f2a9", os.getppid())
+    monkeypatch.setattr(relay.time, "time", lambda: 1000.0)
+    payload = {"provider": "antigravity",
+               "model": {"display_name": "Gemini 3.8 Flash (High)", "effort": "High"},
+               "context_window": {"used_percentage": 57.4}}
+    relay.write_live(payload, root=root)
+    assert json.loads(_live_path(root, "3f2a9").read_text()) == {
+        "model": "Gemini 3.8 Flash", "provider": "antigravity", "contextPct": 57, "effort": "high", "ts": 1_000_000,
+    }
+
+
+def test_write_live_rewrites_when_thinking_level_changes(tmp_path, monkeypatch):
+    root = tmp_path / "relay"
+    _rec(root, "3f2a9", os.getppid())
+    now = {"v": 1000.0}
+    monkeypatch.setattr(relay.time, "time", lambda: now["v"])
+    payload = {"provider": "claude", "model": {"display_name": "M"}, "effort": {"level": "low"}}
+    relay.write_live(payload, root=root)
+    now["v"] = 2000.0
+    relay.write_live({**payload, "thinking": {"enabled": False}}, root=root)
+    data = json.loads(_live_path(root, "3f2a9").read_text())
+    assert (data["effort"], data["ts"]) == ("off", 2_000_000)
