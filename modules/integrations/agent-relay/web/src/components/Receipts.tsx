@@ -1,23 +1,30 @@
 import { Avatar, Separator, Text, Tooltip } from "@heroui/react";
 import type { MessageItem } from "../api";
 import { clock } from "../lib";
-import { colorOf } from "./Pin";
+import { colorOf, type PinColor } from "./Pin";
 
 type Receipt = NonNullable<MessageItem["receipts"]>[number];
 
 const MAX_FACES = 5;
 
-// Read faces are solid, one that has not read yet is the same face on a soft fill.
+// HeroUI's default avatar is grey with tinted initials, so the solid fill is set here.
+const FILL: Record<PinColor, string> = {
+  accent: "bg-accent text-accent-foreground",
+  success: "bg-success text-success-foreground",
+  warning: "bg-warning text-warning-foreground",
+  danger: "bg-danger text-danger-foreground",
+  default: "bg-foreground text-background",
+};
+
+// Read faces are filled, one that has not read yet is a hollow dashed ring.
 function Face({ id, name, read }: { id: string; name: string | null; read: boolean }) {
   return (
-    <Avatar
-      size="sm"
-      color={colorOf(id)}
-      variant={read ? "default" : "soft"}
-      className="-ml-1 first:ml-0"
-      aria-label={name || id}
-    >
-      <Avatar.Fallback className="uppercase">{(name || id).slice(0, 2)}</Avatar.Fallback>
+    <Avatar size="sm" className="-ml-1 first:ml-0" aria-label={`${name || id}, ${read ? "read" : "not read"}`}>
+      <Avatar.Fallback
+        className={`uppercase ${read ? FILL[colorOf(id)] : "border border-dashed border-muted bg-background text-muted"}`}
+      >
+        {(name || id).slice(0, 2)}
+      </Avatar.Fallback>
     </Avatar>
   );
 }
