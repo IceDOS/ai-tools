@@ -276,6 +276,8 @@ test("groups carry threads and a delete reports why it did not kill", async () =
   const a = relay.register({ kind: "pi", pid: process.pid, cwd: "/x" });
   const b = relay.register({ kind: "claude", pid: process.pid, cwd: "/y" });
   const g = relay.link(a.id, b.id);
+  // A third member keeps the send a DM: with two agents it would go to #all.
+  relay.link(a.id, relay.register({ kind: "agy", pid: process.pid, cwd: "/z" }).id);
   relay.send(a.id, b.id, "hello");
   const run = await start(relay);
   try {
@@ -318,6 +320,8 @@ test("a group lists only the dm threads one of its own agents is in", async () =
   const a = relay.register({ kind: "pi", pid: process.pid, cwd: "/x" });
   const b = relay.register({ kind: "claude", pid: process.pid, cwd: "/y" });
   const withThem = relay.link(a.id, b.id);
+  // A third member keeps the send a DM: with two agents it would go to #all.
+  relay.link(a.id, relay.register({ kind: "agy", pid: process.pid, cwd: "/z" }).id);
   relay.send(a.id, b.id, "hello");
   // The human's empty group: no members, so the global dm thread must not leak into it.
   const empty = relay.createGroup(HUMAN_ID, "review-squad");
