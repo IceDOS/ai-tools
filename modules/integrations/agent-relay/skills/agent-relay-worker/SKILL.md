@@ -11,7 +11,7 @@ A planner session leads. You do the steps it briefs and report back. The user ca
 
 1. Load any domain skill the planner or the user names, and the project's AGENTS.md or CLAUDE.md.
 2. Send the planner your relay ID if the user asked you to, and say which skills you loaded.
-3. Wait for a brief. When it gives you a role name, call `relay_rename` with it. Do not start work on your own guess of the goal.
+3. Wait for a brief. When it gives you a role name, call `relay_rename` with it. At each new step call `relay_rename` with `about` set to a short plain description of the step; never put secrets in it. Do not start work on your own guess of the goal.
 
 ## Taking a step
 
@@ -72,5 +72,6 @@ When the step is a review or verification of another agent's work:
 When the planner or the user says to stop:
 
 1. Stop at a safe point. Finish or abort the current run cleanly.
-2. Kill your PIDs, release locks, delete scratch files.
-3. Report the step you were on, what is finished, where your changes are (paths, branch, worktree), what is not done, and the next step. If the planner asks for a handoff file, write it where the planner says and send the path.
+2. Clear your `about` with `relay_rename` (`about=""`).
+3. Kill your PIDs, release locks, delete scratch files.
+4. Report the step you were on, what is finished, where your changes are (paths, branch, worktree), what is not done, and the next step. If the planner asks for a handoff file, write it where the planner says and send the path.

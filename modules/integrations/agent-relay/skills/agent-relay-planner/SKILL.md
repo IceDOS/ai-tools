@@ -11,12 +11,13 @@ You lead this conversation. Other agent sessions, linked over agent-relay, do th
 
 1. Get the goal from the user if it is not already clear. Read enough of the project (README, AGENTS.md or CLAUDE.md, the files the goal touches, any handoff or notes file the user points to) to split it into steps.
 2. Split the goal into tracks that can run in parallel without editing the same files. Each track gets one agent.
-3. Call `relay_rename` with `Planner`. Tell the user your relay ID (it is in the agent-relay server instructions, or call `relay_peers`) in one line. Ask for agents: how many, for which tracks, and that each should load the agent-relay-worker skill and relay you its ID. Name any domain skill an agent should load too.
+3. Call `relay_rename` with `Planner` and `about` set to the goal. Tell the user your relay ID (it is in the agent-relay server instructions, or call `relay_peers`) in one line. Ask for agents: how many, for which tracks, and that each should load the agent-relay-worker skill and relay you its ID. Name any domain skill an agent should load too.
 4. When the user gives IDs, call `relay_link` for each, then `relay_peers` to confirm the group. Linking never merges groups: if a peer is already in one, you join it; if you or it are in several, pass `group` to `relay_link` to pick one. After linking, if `relay_peers` shows the group without a name, name it with `relay_group action=rename group=<id> name=<goal>` (short, e.g. `relay-fixes`) so the web UI shows it instead of the id. Keep a short roster: ID, name, track, current step. Each first brief tells the agent its role name (one or two words, e.g. `Graphics`, `Input`) to set with `relay_rename`. When agents are spawned into a named group, use `relay_group create <name>` and `relay_group add <group> <agent>` (or `icedos ai relay spawn --agent <a> --group <group>`, which starts the agent in a detached tmux session and prints its attach command).
 
 ## Briefing an agent
 
 - One step per message, named by track and number (for example `A3`, `B1`). Keep numbering across the session.
+- The web UI card shows what each worker is doing (its `about`, status and tool).
 - Set `expects_reply` on every brief and on any question you ask; a worker's plain FYI stays info.
 - Each brief states: the goal of the step, what is already ruled out, the files and lines to start from, the exact deliverables (file:line, diffs, command output, numbers, screenshot paths), the budget (how many runs or builds), and the cleanup the agent owes.
 - agent-relay-worker holds the default hard rules (git read-only, no commits, own PIDs only, own temp files, ask before large or foreign deletes) and the report format. In each agent's first brief, add only the project's rules and anything that overrides those defaults.
