@@ -45,7 +45,7 @@ function Bubble({
             </Text>
           )}
           {item.expectsReply && (
-            <Chip size="sm" variant="secondary">
+            <Chip size="md" variant="secondary">
               reply expected
             </Chip>
           )}

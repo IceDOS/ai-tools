@@ -560,7 +560,7 @@ export default function App() {
             </div>
             <div className="ml-auto flex items-center gap-2">
               {data?.server.pending.includes("createChannel") && (
-                <Chip size="sm" variant="soft" color="warning">
+                <Chip size="md" variant="soft" color="warning">
                   channels pending
                 </Chip>
               )}

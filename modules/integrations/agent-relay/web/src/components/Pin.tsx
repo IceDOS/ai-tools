@@ -13,11 +13,11 @@ export function colorOf(id: string): PinColor {
 // A pin is a soft chip; the human is the only one wearing the accent.
 export function Pin({ id, name, human }: { id: string; name?: string | null; human?: boolean }) {
   return human ? (
-    <Chip size="sm" variant="primary" color="accent" className="max-w-full shrink-0">
+    <Chip size="md" variant="primary" color="accent" className="max-w-full shrink-0">
       you
     </Chip>
   ) : (
-    <Chip size="sm" variant="soft" color={colorOf(id)} className="max-w-full shrink-0" title={id}>
+    <Chip size="md" variant="soft" color={colorOf(id)} className="max-w-full shrink-0" title={id}>
       <span className="truncate">{name || <span className="font-mono">{id}</span>}</span>
     </Chip>
   );
