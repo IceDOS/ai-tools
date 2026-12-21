@@ -162,6 +162,68 @@ class HookTest(unittest.TestCase):
         self.run_hook("PostToolUse", {"session_id": "s", "tool_use_id": "t1"})
         self.assertEqual(tool_state.load("s"), None)
 
+    def pre_tool(self, tool_name, tool_input=None, call_id="t1"):
+        self.run_hook("SessionStart", {"session_id": "s"})
+        return self.run_hook("PreToolUse", {
+            "session_id": "s",
+            "tool_name": tool_name,
+            "tool_input": tool_input or {},
+            "tool_use_id": call_id,
+        })
+
+    def test_bash_description_is_stored_and_the_command_is_not(self):
+        self.pre_tool("Bash", {"command": "curl -H 'Authorization: x'", "description": "Fetch status"})
+        record = tool_state.load("s")
+        self.assertEqual(record["detail"], "Fetch status")
+        raw = Path(tool_state.path("s")).read_text()
+        self.assertNotIn("Authorization", raw)
+        self.assertNotIn("curl", raw)
+
+    def test_bash_without_description_has_no_detail(self):
+        self.pre_tool("Bash", {"command": "ls"})
+        self.assertNotIn("detail", tool_state.load("s"))
+
+    def test_read_stores_only_the_base_name(self):
+        self.pre_tool("Read", {"file_path": "/a/b/c.ts"})
+        self.assertEqual(tool_state.load("s")["detail"], "c.ts")
+
+    def test_file_and_subagent_tool_tables(self):
+        cases = [
+            ("Edit", {"file_path": "/a/b/e.py"}, "e.py"),
+            ("Write", {"file_path": "/a/b/w.md"}, "w.md"),
+            ("NotebookEdit", {"notebook_path": "/a/b/n.ipynb"}, "n.ipynb"),
+            ("Agent", {"description": "Explore code"}, "Explore code"),
+            ("Task", {"description": "Run tests"}, "Run tests"),
+        ]
+        for idx, (name, args, expected) in enumerate(cases):
+            with self.subTest(name=name):
+                self.pre_tool(name, args, call_id=f"t{idx}")
+                self.assertEqual(tool_state.load("s")["detail"], expected)
+
+    def test_mcp_tool_with_description_has_no_detail(self):
+        self.pre_tool("call_mcp_tool", {
+            "ServerName": '"agent-relay"',
+            "ToolName": '"send"',
+            "description": "should not show",
+            "toolSummary": "should not show",
+        })
+        record = tool_state.load("s")
+        self.assertEqual(record["tool"], "agent-relay/send")
+        self.assertNotIn("detail", record)
+        self.assertNotIn("should not show", Path(tool_state.path("s")).read_text())
+
+    def test_mcp_prefixed_tool_has_no_detail(self):
+        self.pre_tool("mcp__agent-relay__send", {"description": "should not show"})
+        self.assertNotIn("detail", tool_state.load("s"))
+
+    def test_multiline_description_becomes_one_line(self):
+        self.pre_tool("Bash", {"command": "true", "description": "First line\n  second   line"})
+        self.assertEqual(tool_state.load("s")["detail"], "First line second line")
+
+    def test_long_description_is_truncated_to_80_characters(self):
+        self.pre_tool("Bash", {"command": "true", "description": "y" * 100})
+        self.assertEqual(len(tool_state.load("s")["detail"]), 80)
+
     def test_an_mcp_tool_shows_its_server(self):
         self.run_hook("SessionStart", {"session_id": "s"})
         self.run_hook("PreToolUse", {

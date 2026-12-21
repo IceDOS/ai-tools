@@ -20,6 +20,15 @@ import tool_state
 # Claude's own title writer reads these records from the transcript.
 TITLE_RECORDS = {"custom-title": ("customTitle", "custom"), "ai-title": ("aiTitle", "ai")}
 
+# Only these tools get a detail line; everything else, including MCP, has none.
+DESCRIBED = {"Bash": "description", "Agent": "description", "Task": "description"}
+FILES = {
+    "Read": "file_path",
+    "Edit": "file_path",
+    "Write": "file_path",
+    "NotebookEdit": "notebook_path",
+}
+
 
 def read_payload():
     try:
@@ -213,7 +222,9 @@ def main(argv):
             mcp_name = mcp_tool_name(payload.get("tool_input"))
             if mcp_name:
                 tool = mcp_name
-        tool_state.save(session_id, tool, call_id=payload.get("tool_use_id"))
+        tool_input = payload.get("tool_input")
+        detail = tool_state.detail_for(tool, tool_input, DESCRIBED, FILES)
+        tool_state.save(session_id, tool, call_id=payload.get("tool_use_id"), detail=detail)
         with state_lock(tty):
             terminal_title.save(tty, {**title_state, "working": True})
 

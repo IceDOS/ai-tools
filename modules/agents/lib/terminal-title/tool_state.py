@@ -16,7 +16,30 @@ def path(conversation):
     return STATE_DIR / "tools" / f"{name}.json" if name else None
 
 
-def save(conversation, tool, call_id=None, step=None, started=None, pid=None):
+MAX_DETAIL = 80
+
+
+def _clean_detail(value):
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    return text[:MAX_DETAIL] or None
+
+
+def detail_for(tool, args, described, files):
+    """The safe one-line detail for a tool call: a description or a file base name."""
+    if not isinstance(args, dict):
+        return None
+    if key := described.get(tool):
+        return _clean_detail(args.get(key))
+    if key := files.get(tool):
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return _clean_detail(os.path.basename(value.rstrip("/")))
+    return None
+
+
+def save(conversation, tool, call_id=None, step=None, started=None, pid=None, detail=None):
     record_path = path(conversation)
     if record_path is None or not tool:
         return
@@ -28,6 +51,10 @@ def save(conversation, tool, call_id=None, step=None, started=None, pid=None):
         record["step"] = step
     if pid is not None:
         record["pid"] = pid
+    if detail is not None:
+        detail = _clean_detail(detail)
+        if detail:
+            record["detail"] = detail
     # Atomic replace to prevent partial reads by the ticker.
     tmp = record_path.with_name(f"{record_path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(record))

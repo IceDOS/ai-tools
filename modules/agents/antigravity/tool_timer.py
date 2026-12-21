@@ -17,6 +17,12 @@ import tool_state
 # flow (prompt the user, honouring the always-allow cache). An empty answer denies the call.
 DECISION = {"decision": "ask"}
 
+# Live agy tool names/keys (verified against 1.5.29). Older names stay as fallbacks.
+DESCRIBED = {"run_command": "toolSummary"}
+FILES = {"read_file": "Path", "write_file": "Path", "edit_file": "Path"}
+LEGACY_DESCRIBED = {"run_command": "explanation"}
+LEGACY_FILES = {"view_file": "AbsolutePath", "write_to_file": "TargetFile"}
+
 
 def read_payload():
     try:
@@ -48,6 +54,22 @@ def tool_name(call):
     return name
 
 
+def _decoded_args(call):
+    args = call.get("args") if isinstance(call, dict) else None
+    if not isinstance(args, dict):
+        return {}
+    return {key: arg(args, key) for key in args}
+
+
+def call_detail(call):
+    tool = tool_name(call)
+    args = _decoded_args(call)
+    found = tool_state.detail_for(tool, args, DESCRIBED, FILES)
+    if found is None:
+        found = tool_state.detail_for(tool, args, LEGACY_DESCRIBED, LEGACY_FILES)
+    return found
+
+
 def main(argv):
     event = (argv[0] if argv else "").strip()
     payload = read_payload()
@@ -55,13 +77,22 @@ def main(argv):
     conversation = payload.get("conversationId")
     call = payload.get("toolCall") or {}
     if event == "PreToolUse":
-        tool_state.save(
-            conversation,
-            tool_name(call),
-            call.get("id"),
-            payload.get("stepIdx"),
-            pid=os.getppid(),
-        )
+        tool = tool_name(call)
+        try:
+            detail = call_detail(call)
+        except Exception:
+            detail = None
+        try:
+            tool_state.save(
+                conversation,
+                tool,
+                call.get("id"),
+                payload.get("stepIdx"),
+                pid=os.getppid(),
+                detail=detail,
+            )
+        except Exception:
+            pass
         print(json.dumps(DECISION))
         return 0
     if event == "PostToolUse":
