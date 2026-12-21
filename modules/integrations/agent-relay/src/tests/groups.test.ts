@@ -207,21 +207,16 @@ test("a peer list naming every member of my only group sends to #all", () => {
   assert.equal(linesNow[2].to, all[0].to);
 });
 
-test("a list with one live peer in a two-member group stays a DM", () => {
+test("a peer in a two-member group sends to #all, not a DM", () => {
   const { relay, stateDir, a, b } = four();
   const g = relay.link(a.id, b.id);
   const pair = path.join(stateDir, "history", "dm", `dm-${[a.id, b.id].sort().join("-")}.jsonl`);
-  const comma = relay.send(a.id, `${b.id},`, "comma");
-  assert.deepEqual(comma.targets, [b.id]);
-  assert.equal(historyLines(pair).length, 1);
-  assert.equal(historyLines(pair)[0].to, `${b.id},`);
-  assert.equal(historyLines(pair)[0].channel, undefined);
-  assert.equal(relay.pending(b.id)[0].channel, undefined);
-  const twice = relay.send(a.id, `${b.id},${b.id}`, "twice");
-  assert.deepEqual(twice.targets, [b.id]);
-  assert.equal(historyLines(pair).length, 2);
-  assert.equal(historyLines(pair)[1].to, `${b.id},${b.id}`);
-  assert.equal(historyLines(path.join(stateDir, "history", g.id, "ch-all.jsonl")).filter((l) => !l.event).length, 0);
+  for (const to of [b.id, `${b.id},`, `${b.id},${b.id}`]) {
+    assert.deepEqual(relay.send(a.id, to, `to ${to}`).targets, [b.id]);
+  }
+  assert.equal(fs.existsSync(pair), false);
+  assert.equal(historyLines(path.join(stateDir, "history", g.id, "ch-all.jsonl")).filter((l) => !l.event).length, 3);
+  assert.equal(relay.pending(b.id)[0].channel, "all");
 });
 
 test("partial lists, lists naming human, and lists with a failed part stay DM threads", () => {

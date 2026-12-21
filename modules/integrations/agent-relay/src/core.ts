@@ -2686,9 +2686,9 @@ export class Relay {
     const raw = to.trim();
     if (raw.startsWith("#") || raw.toLowerCase() === ALL) return this.resolveOne(me, all, peers, raw);
     // A session name may hold spaces, so a list only splits when the whole string matches nothing.
-    if (!/[,\s]/.test(raw)) return this.resolveOne(me, all, peers, raw);
+    if (!/[,\s]/.test(raw)) return this.asAll(me, all, peers, this.resolveOne(me, all, peers, raw));
     try {
-      return this.resolveOne(me, all, peers, raw);
+      return this.asAll(me, all, peers, this.resolveOne(me, all, peers, raw));
     } catch {}
     const targets: SessionRecord[] = [];
     const failed: { to: string; reason: string }[] = [];
@@ -2713,19 +2713,27 @@ export class Relay {
     }
     // Nothing resolved is a failed send, not a silent no-op.
     if (!targets.length) throw new RelayError(failed[0]?.reason ?? "empty target list");
-    // A list naming every live member of my only group is that group's #all, not a new DM thread.
-    if (!failed.length && me.kind !== "human" && me.groups?.length === 1) {
-      const members = this.group(me.groups[0])?.members;
-      if (members) {
-        // Compare with what #all reaches: live sessions in the group, not exited pinned seats.
-        const others = all.filter((s) => s.id !== me.id && members.includes(s.id));
-        const ids = new Set(others.map((s) => s.id));
-        if (others.length > 1 && targets.length === others.length && targets.every((t) => ids.has(t.id))) {
-          return { ...this.resolveOne(me, all, peers, `#${ALL}`), rewritten: true };
-        }
-      }
-    }
+    if (!failed.length) return this.asAll(me, all, peers, { targets });
     return { targets, failed };
+  }
+
+  // Targets covering every live member of my only group are that group's #all, not a new DM thread.
+  protected asAll<T extends { targets: SessionRecord[]; channel?: string }>(
+    me: SessionRecord,
+    all: SessionRecord[],
+    peers: SessionRecord[],
+    r: T,
+  ): T | (ReturnType<Relay["resolveOne"]> & { rewritten: true }) {
+    if (r.channel !== undefined || me.kind === "human" || me.groups?.length !== 1) return r;
+    const members = this.group(me.groups[0])?.members;
+    if (!members) return r;
+    // Compare with what #all reaches: live sessions in the group, not exited pinned seats.
+    const others = all.filter((s) => s.id !== me.id && members.includes(s.id));
+    const ids = new Set(others.map((s) => s.id));
+    if (others.length && r.targets.length === others.length && r.targets.every((t) => ids.has(t.id))) {
+      return { ...this.resolveOne(me, all, peers, `#${ALL}`), rewritten: true };
+    }
+    return r;
   }
 
   // "#dev" resolves in my only group; "#dev@team" picks one; two or more groups is an error.

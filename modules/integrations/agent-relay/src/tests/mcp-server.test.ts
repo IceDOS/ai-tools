@@ -105,7 +105,7 @@ test("claude: one channel notification per message, ledger delivered, inbox empt
     relay.link(me.id, id);
     const first = relay.send(me.id, id, "first probe").msgs[0];
     const n1 = await server.notify((m) => m.method === "notifications/claude/channel");
-    assert.ok(n1.params.content.startsWith(`[relay from pi ${me.id}, hop 1, msg ${first.short} `), n1.params.content);
+    assert.ok(n1.params.content.startsWith(`[relay from pi ${me.id} in #all, hop 1, msg ${first.short} `), n1.params.content);
     assert.ok(n1.params.content.includes("first probe\n"));
     assert.deepEqual(n1.params.meta, { from: me.id, kind: "pi", hop: "1" });
 
