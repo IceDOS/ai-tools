@@ -127,11 +127,23 @@ export default function MessagePane({
     measure();
   };
 
-  // Opening a view starts at the end; later messages follow only a present user who was already there, or the user's own send.
+  // Puts the oldest unread message at the top; false if the history holds fewer than the unread count.
+  const toFirstUnread = () => {
+    const el = box.current;
+    let left = unread;
+    const i = items.findLastIndex((it) => it.type === "message" && --left === 0);
+    const child = i >= 0 ? el?.children[i] : undefined;
+    if (!el || !child) return false;
+    el.scrollTop += child.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    return true;
+  };
+
+  // Opening a view starts at its first unread message, else the end; later messages follow only a present user who was already there, or the user's own send.
   useLayoutEffect(() => {
     if (!items.length) return;
     const mine = items[items.length - 1].type === "message" && (items[items.length - 1] as { from: { id: string } }).from.id === humanId;
-    if (!primed.current || mine || (follow && bottom.current)) toEnd();
+    if (!primed.current && unread > 0 && toFirstUnread()) measure();
+    else if (!primed.current || mine || (follow && bottom.current)) toEnd();
     else measure();
     primed.current = true;
   }, [items.length]);

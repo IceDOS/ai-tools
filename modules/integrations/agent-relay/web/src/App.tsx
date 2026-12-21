@@ -154,7 +154,7 @@ export default function App() {
   const [spawnOptions, setSpawnOptions] = useState<SpawnOptionsResponse | null>(null);
   const [attaches, setAttaches] = useState<Record<string, string>>(readAttach);
   const [seen, setSeen] = useState<Record<string, number> | null>(readSeen);
-  const [atBottom, setAtBottom] = useState(true);
+  const [bottomKey, setBottomKey] = useState<string | null>(null);
   const [galleryAt, setGalleryAt] = useState<number | null>(null);
   const active = useActive();
 
@@ -216,6 +216,9 @@ export default function App() {
 
   const all = useMemo(() => (data ? counts(data) : {}), [data]);
   const viewKey = !view ? null : view.kind === "channel" ? channelKey(view.gid, view.name) : threadKey(view.gid, view.ids);
+
+  // Keyed by view so the previous view's "at bottom" cannot mark the new one read.
+  const atBottom = bottomKey !== null && bottomKey === viewKey;
 
   // The viewer is tied to what the open view shows; switching views closes it.
   useEffect(() => setGalleryAt(null), [viewKey]);
@@ -584,7 +587,7 @@ export default function App() {
               items={items}
               follow={active}
               unread={viewKey ? (unread.get(viewKey) ?? 0) : 0}
-              onBottom={setAtBottom}
+              onBottom={(b) => setBottomKey(b ? viewKey : null)}
               onOpenImage={openImage}
               humanId={data.server.humanId}
               nameOf={nameOf}
