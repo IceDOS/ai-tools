@@ -100,7 +100,7 @@ export default function Sidebar({
     <Surface className="flex h-full w-64 shrink-0 flex-col">
       <div className="flex items-center gap-2 px-4 py-3">
         <Dot tone="accent" size="md" />
-        <Text size="lg">agent-relay</Text>
+        <Text size="lg">Agent Relay</Text>
         <Button size="sm" variant="ghost" className="ml-auto" onPress={onNewGroup}>
           + Group
         </Button>

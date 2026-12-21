@@ -505,7 +505,7 @@ export default function App() {
   // A lone id is the user's own thread; two or more ids are agents talking to each other.
   const withYou = view?.kind === "dm" && view.ids.length === 1;
   const title = !view
-    ? "agent-relay"
+    ? "Agent Relay"
     : view.kind === "channel"
       ? `#${view.name}`
       : withYou
@@ -514,7 +514,7 @@ export default function App() {
   // Only groups the sidebar lists: unread in a hidden one could never be cleared.
   const listed = data ? counts({ ...data, groups: data.groups.filter((g) => isListed(g, view?.gid)) }) : {};
   const unreadTotal = Object.keys(listed).reduce((sum, key) => sum + (unread.get(key) ?? 0), 0);
-  const place = group && view ? ` ${group.name || group.id}@${view.kind === "channel" ? view.name : view.ids.map(name).join(" ↔ ")}` : "";
+  const place = group && view ? `${group.name || group.id}@${view.kind === "channel" ? view.name : view.ids.map(name).join(" ↔ ")}` : "Agent Relay";
   const tabTitle = `${unreadTotal ? `(${unreadTotal}) ` : ""}${place}`;
   useEffect(() => {
     document.title = tabTitle;
