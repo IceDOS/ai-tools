@@ -181,3 +181,59 @@ test("opencode root sessions resume their pinned ID per scope", () => {
   const back = relay.register({ kind: "opencode", pid: 100, cwd: "/a", scope: "r-old", session: "r-old" });
   assert.equal(back.id, old.id);
 });
+
+test("a renamed session keeps its name when its conversation reconnects", () => {
+  const { relay, alive } = tmpRelay();
+  const a = relay.register({ kind: "agy", pid: 100, cwd: "/a" });
+  relay.rename(a.id, "Planner");
+  // agy reports its conversation only after it registered.
+  relay.register({ kind: "agy", pid: 100, cwd: "/a", session: "conv" });
+  alive.delete(100);
+  relay.sessions();
+  const back = relay.register({ kind: "agy", pid: 200, cwd: "/a", session: "conv" });
+  assert.equal(back.id, a.id);
+  assert.equal(back.name, "Planner");
+});
+
+test("a relay rename outlives the agent's own session name, on reload and on reconnect", () => {
+  const { relay } = tmpRelay();
+  const input = { kind: "pi" as const, pid: 100, cwd: "/a", session: "s", name: "my chat" };
+  const a = relay.register(input);
+  assert.equal(relay.register({ ...input, name: "new title" }).name, "new title");
+  relay.rename(a.id, "Signal");
+  assert.equal(relay.register(input).name, "Signal");
+  relay.unregister(a.id);
+  assert.equal(relay.register(input).name, "Signal");
+});
+
+test("/resume restores the conversation's own name over the one it leaves", () => {
+  const { relay } = tmpRelay();
+  const a = relay.register({ kind: "claude", pid: 100, cwd: "/a", session: "s1" });
+  relay.rename(a.id, "Planner");
+  relay.unregister(a.id);
+  const b = relay.register({ kind: "claude", pid: 100, cwd: "/a", session: "s2" });
+  relay.rename(b.id, "Graphics");
+  assert.equal(relay.register({ kind: "claude", pid: 100, cwd: "/a", session: "s1" }).name, "Planner");
+});
+
+test("a spawned agent keeps its preassigned name on reconnect", () => {
+  const { relay } = tmpRelay();
+  relay.addPending("abcde", { name: "Worker" });
+  const input = { kind: "pi" as const, pid: 100, cwd: "/a", id: "abcde", session: "s" };
+  assert.equal(relay.register(input).name, "Worker");
+  relay.unregister("abcde");
+  assert.equal(relay.register(input).name, "Worker");
+});
+
+test("a reconnecting session does not take back a name a live peer now holds", () => {
+  const { relay } = tmpRelay();
+  const a = relay.register({ kind: "claude", pid: 100, cwd: "/a", session: "s1" });
+  const b = relay.register({ kind: "pi", pid: 200, cwd: "/b", session: "s2" });
+  relay.link(a.id, b.id);
+  relay.rename(a.id, "Planner");
+  relay.unregister(a.id);
+  relay.rename(b.id, "Planner");
+  const back = relay.register({ kind: "claude", pid: 100, cwd: "/a", session: "s1" });
+  assert.equal(back.id, a.id);
+  assert.equal(back.name, undefined);
+});

@@ -656,7 +656,7 @@ export class Relay {
   readPin(kind: Kind, sessionKey: string): string | undefined {
     const file = this.pinPath(kind, sessionKey);
     try {
-      const raw = fs.readFileSync(file, "utf8").trim();
+      const raw = fs.readFileSync(file, "utf8").split("\n")[0].trim();
       if (!ID_RE.test(raw)) return undefined;
       try {
         const d = this.now();
@@ -668,11 +668,20 @@ export class Relay {
     }
   }
 
-  writePin(kind: Kind, sessionKey: string, id: string): void {
+  // The pin's second line: the relay name that conversation goes by, if it has one.
+  protected readPinName(kind: Kind, sessionKey: string): string | undefined {
+    try {
+      return fs.readFileSync(this.pinPath(kind, sessionKey), "utf8").split("\n")[1]?.trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  writePin(kind: Kind, sessionKey: string, id: string, name?: string): void {
     const dir = this.pinDir(kind);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = this.pinPath(kind, sessionKey);
-    writeAtomic(file, id + "\n");
+    writeAtomic(file, `${id}\n${name ? `${name}\n` : ""}`);
     try {
       const d = this.now();
       fs.utimesSync(file, d, d);
@@ -862,7 +871,7 @@ export class Relay {
           for (const f of fs.readdirSync(kdir)) {
             if (!f.endsWith(".txt")) continue;
             try {
-              const id = fs.readFileSync(path.join(kdir, f), "utf8").trim();
+              const id = fs.readFileSync(path.join(kdir, f), "utf8").split("\n")[0].trim();
               if (ID_RE.test(id)) ids.add(id);
             } catch {}
           }
@@ -1032,12 +1041,17 @@ export class Relay {
           ...(existing.agent || input.agent ? { agent: { ...existing.agent, ...input.agent } } : {}),
         });
       }
+      const saved = input.session && this.readPin(input.kind, input.session) === existing.id
+        ? this.readPinName(input.kind, input.session)
+        : undefined;
+      const name = saved && !this.nameClash(existing.id, saved, this.groupsOf(existing.id)) ? saved : input.name;
       // A pin held by a live session in another process stays with it.
-      if (input.session && !pinned) this.writePin(input.kind, input.session, existing.id);
+      // An agent's own session title is not pinned: it can change, and the agent passes it every time.
+      if (input.session && !pinned) this.writePin(input.kind, input.session, existing.id, saved ?? (input.name ? undefined : existing.name));
       return this.update(existing.id, {
         cwd: input.cwd,
         ...(input.scope ? { scope: input.scope } : {}),
-        ...(input.name ? { name: input.name } : {}),
+        ...(name ? { name } : {}),
         ...(input.agent ? { agent: { ...existing.agent, ...input.agent } } : {}),
         ...(input.session ? { session: input.session } : {}),
       });
@@ -1051,7 +1065,8 @@ export class Relay {
       if (input.id && ID_RE.test(input.id) && !taken.has(input.id)) id = input.id;
       while (!id || taken.has(id)) id = hex(5);
     }
-    if (input.session) this.writePin(input.kind, input.session, id);
+    const saved = input.session && id === pinnedId ? this.readPinName(input.kind, input.session) : undefined;
+    if (input.session) this.writePin(input.kind, input.session, id, saved);
     const nowMs = this.now().getTime();
     if (nowMs - this.lastPinPrune > 3600_000) {
       this.lastPinPrune = nowMs;
@@ -1063,6 +1078,7 @@ export class Relay {
     const p = this.findByPid(above, (s) => s.kind !== "script");
     // A pinned id keeps its seat in every group it held, without a link() call.
     const seat = this.groups().filter((g) => g.members.includes(id)).map((g) => g.id);
+    const name = saved && !this.nameClash(id, saved, seat) ? saved : input.name;
     const start = procStart(input.pid);
     const ns = procNs(input.pid);
     const rec: SessionRecord = {
@@ -1076,7 +1092,7 @@ export class Relay {
       parent: p ? { id: p.id, kind: p.kind, ...(p.name ? { name: p.name } : {}) } : null,
       ...(seat.length ? { groups: seat } : {}),
       ...(input.scope ? { scope: input.scope } : {}),
-      ...(input.name ? { name: input.name } : {}),
+      ...(name ? { name } : {}),
       ...(input.session ? { session: input.session } : {}),
       ...(input.agent ? { agent: input.agent } : {}),
     };
@@ -1084,7 +1100,7 @@ export class Relay {
     this.write(this.p("sessions", `${id}.json`), rec);
     // A spawned agent is preassigned an id and the groups to join; this is where that lands.
     const pend = this.takePending(id);
-    if (pend?.name && !rec.name) this.update(id, { name: pend.name });
+    if (pend?.name && !rec.name) this.setName(id, pend.name);
     for (const ref of pend?.groups ?? []) {
       try {
         this.addToGroup(ref, id);
@@ -1116,12 +1132,22 @@ export class Relay {
       throw new RelayError(`invalid name "${raw}": 1-32 letters, digits, spaces or . _ + -, not hex-like`);
     }
     if ([...HUMAN_ALIASES, RELAY_ID, ALL].includes(name.toLowerCase())) throw new RelayError(`name "${name}" is reserved`);
-    const mine = new Set(this.groupsOf(id));
-    const clash = this.sessions().find(
-      (s) => s.id !== id && s.name?.toLowerCase() === name.toLowerCase() && this.groupsOf(s.id).some((g) => mine.has(g)),
-    );
+    const clash = this.nameClash(id, name, this.groupsOf(id));
     if (clash) throw new RelayError(`name "${name}" is taken by ${describe(clash)} in a shared group`);
-    return this.update(id, { name });
+    return this.setName(id, name);
+  }
+
+  protected nameClash(id: string, name: string, gids: string[]): SessionRecord | undefined {
+    return this.sessions().find(
+      (s) => s.id !== id && s.name?.toLowerCase() === name.toLowerCase() && this.groupsOf(s.id).some((g) => gids.includes(g)),
+    );
+  }
+
+  // The record dies with the process, so the name also goes into the conversation's pin.
+  protected setName(id: string, name: string): SessionRecord {
+    const r = this.update(id, { name });
+    if (r.session && this.readPin(r.kind, r.session) === id) this.writePin(r.kind, r.session, id, name);
+    return r;
   }
 
   // Merges into agent instead of replacing it, so a hook's busy flag and a watcher's heartbeat
