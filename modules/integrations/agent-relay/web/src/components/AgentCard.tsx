@@ -1,10 +1,23 @@
 import { useContext, useEffect, useState } from "react";
-import { Avatar, Button, Chip, Kbd, Separator, Skeleton, Spinner, Text, TextArea, TextField } from "@heroui/react";
+import {
+  Button,
+  Chip,
+  Kbd,
+  Meter,
+  ProgressBar,
+  Separator,
+  Skeleton,
+  Spinner,
+  TextArea,
+  TextField,
+  Typography,
+} from "@heroui/react";
 import { api, ApiError, type AgentCard as AgentCardData, type AgentStatus, type Member } from "../api";
 import { CardContext, clock } from "../lib";
 import AgentActions from "./AgentActions";
+import { Avatar } from "./Avatar";
 import { CopyField } from "./dialogs";
-import { colorOf, Dot, type DotTone, type PinColor } from "./Pin";
+import { Dot, type DotTone } from "./Pin";
 
 const STATUS: Record<AgentStatus, { label: string; tone: DotTone }> = {
   gone: { label: "gone", tone: "gone" },
@@ -12,21 +25,6 @@ const STATUS: Record<AgentStatus, { label: string; tone: DotTone }> = {
   working: { label: "working", tone: "working" },
   idle: { label: "idle", tone: "idle" },
   unknown: { label: "unknown", tone: "unknown" },
-};
-
-const KIND_COLOR: Record<string, PinColor> = {
-  pi: "accent",
-  claude: "warning",
-  agy: "danger",
-  opencode: "success",
-};
-
-const FILL: Record<PinColor, string> = {
-  accent: "bg-accent text-accent-foreground",
-  success: "bg-success text-success-foreground",
-  warning: "bg-warning text-warning-foreground",
-  danger: "bg-danger text-danger-foreground",
-  default: "bg-foreground text-background",
 };
 
 function duration(ms: number): string {
@@ -77,9 +75,9 @@ function goneCard(id: string, prev: AgentCardData | null): AgentCardData {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1">
-      <Text size="xs" variant="muted" className="block">
+      <Typography className="block leading-4" type="body-xs" color="muted">
         {title}
-      </Text>
+      </Typography>
       {children}
     </div>
   );
@@ -88,9 +86,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2">
-      <Text size="xs" variant="muted" className="w-20 shrink-0 whitespace-nowrap">
+      <Typography className="w-20 shrink-0 whitespace-nowrap leading-4" type="body-xs" color="muted">
         {label}
-      </Text>
+      </Typography>
       {children}
     </div>
   );
@@ -143,6 +141,7 @@ function CardComposer({ agentId, disabledReason }: { agentId: string; disabledRe
         </TextField>
         <Button
           variant="primary"
+          className="min-h-11 min-w-11 desk:min-h-8 desk:min-w-8"
           onPress={() => void submit()}
           isDisabled={!!disabledReason || sending || !text.trim()}
         >
@@ -150,31 +149,31 @@ function CardComposer({ agentId, disabledReason }: { agentId: string; disabledRe
         </Button>
       </div>
       {disabledReason && (
-        <Text size="xs" variant="muted" className="block">
+        <Typography className="block leading-4" type="body-xs" color="muted">
           {disabledReason}
-        </Text>
+        </Typography>
       )}
       {error && (
-        <Text size="xs" variant="danger" className="block" role="alert">
+        <Typography className="block leading-4 text-danger" role="alert" type="body-xs">
           {error}
-        </Text>
+        </Typography>
       )}
       {withheld.map((w) => (
-        <Text key={w.to} size="xs" className="block text-warning">
+        <Typography key={w.to} className="block text-warning leading-4" type="body-xs">
           withheld for {w.to}: {w.reason}
-        </Text>
+        </Typography>
       ))}
       {!disabledReason && (
         <div className="flex min-w-0 items-center gap-1.5">
           <Kbd>Enter</Kbd>
-          <Text size="xs" variant="muted">
+          <Typography type="body-xs" color="muted" className="leading-4">
             sends ·
-          </Text>
+          </Typography>
           <Kbd>Shift</Kbd>
           <Kbd>Enter</Kbd>
-          <Text size="xs" variant="muted">
+          <Typography type="body-xs" color="muted" className="leading-4">
             new line
-          </Text>
+          </Typography>
         </div>
       )}
     </div>
@@ -182,7 +181,7 @@ function CardComposer({ agentId, disabledReason }: { agentId: string; disabledRe
 }
 
 // Fetches the card on open and every 2 s while mounted; timers tick locally each second.
-export default function AgentCard({ id }: { id: string }) {
+export default function AgentCard({ id, close }: { id: string; close?: React.ReactNode }) {
   const ctx = useContext(CardContext);
   const [viewId, setViewId] = useState(id);
   const [card, setCard] = useState<AgentCardData | null>(null);
@@ -228,9 +227,9 @@ export default function AgentCard({ id }: { id: string }) {
   if (!card) {
     return failed ? (
       <div className="p-3">
-        <Text size="sm" variant="muted" className="block">
+        <Typography className="block leading-5" type="body-sm" color="muted">
           Could not load this agent.
-        </Text>
+        </Typography>
       </div>
     ) : (
       <div className="w-full space-y-2 p-3">
@@ -249,8 +248,6 @@ export default function AgentCard({ id }: { id: string }) {
   }
 
   const st = STATUS[card.status];
-  const fill = FILL[KIND_COLOR[card.kind] ?? colorOf(card.id)];
-  const initials = card.kind ? card.kind.slice(0, 2).toUpperCase() : "?";
   const base = ctx?.memberOf(card.id);
   const member: Member = {
     id: card.id,
@@ -276,18 +273,16 @@ export default function AgentCard({ id }: { id: string }) {
     <div className="flex min-h-0 w-full flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         <div className="flex items-start gap-2">
-          <Avatar size="sm" aria-label={`${card.kind} agent`} className="shrink-0">
-            <Avatar.Fallback className={`uppercase ${fill}`}>{initials}</Avatar.Fallback>
-          </Avatar>
+          <Avatar id={card.id} name={card.name} kind={card.kind} size="sm" className="shrink-0" />
           <div className="min-w-0 flex-1">
-            <Text size="base" className="block truncate" title={card.name || card.id}>
+            <Typography className="block truncate leading-5" title={card.name || card.id} type="body-sm">
               {card.name || card.id}
-            </Text>
+            </Typography>
             <span className="flex items-center gap-1.5">
               <Dot tone={st.tone} />
-              <Text size="xs" variant="muted">
+              <Typography type="body-xs" color="muted" className="leading-4">
                 {st.label}
-              </Text>
+              </Typography>
             </span>
           </div>
           {ctx && card.status !== "gone" && (
@@ -298,67 +293,68 @@ export default function AgentCard({ id }: { id: string }) {
               onDelete={ctx.onDelete}
             />
           )}
+          {close}
         </div>
 
         <div className="space-y-1.5">
           <CopyField text={card.id} label="relay ID" />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Text size="xs" variant="muted">
+            <Typography type="body-xs" color="muted" className="leading-4">
               kind · {card.kind}
-            </Text>
+            </Typography>
             {hasUptime && (
-              <Text size="xs" variant="muted">
+              <Typography type="body-xs" color="muted" className="leading-4">
                 up {duration(now - startedMs)}
-              </Text>
+              </Typography>
             )}
           </div>
         </div>
 
         {card.about && (
-          <Text size="sm" className="block whitespace-pre-wrap break-words">
+          <Typography className="block whitespace-pre-wrap break-words leading-5" type="body-sm">
             {card.about}
-          </Text>
+          </Typography>
         )}
 
         {card.gone && (
           <Section title="Gone">
-            <Text size="sm" className="block">
+            <Typography className="block leading-5" type="body-sm">
               {card.gone.reason || "gone"}
-            </Text>
-            <Text size="xs" variant="muted" className="block">
+            </Typography>
+            <Typography className="block leading-4" type="body-xs" color="muted">
               at {clock(card.gone.at) || card.gone.at}
-            </Text>
+            </Typography>
           </Section>
         )}
 
         {card.tool && (
           <Section title="Running">
             <div className="flex items-baseline gap-2">
-              <Text size="sm" className="min-w-0 truncate" title={card.tool.detail ?? undefined}>
+              <Typography className="min-w-0 truncate leading-5" title={card.tool.detail ?? undefined} type="body-sm">
                 {card.tool.name}
-              </Text>
-              <Text size="xs" variant="muted" className="ml-auto shrink-0">
+              </Typography>
+              <Typography className="ml-auto shrink-0 leading-4" type="body-xs" color="muted">
                 {duration(now - card.tool.startedAt)}
-              </Text>
+              </Typography>
             </div>
             {card.tool.detail && (
-              <Text size="xs" variant="muted" className="block truncate" title={card.tool.detail}>
+              <Typography className="block truncate leading-4" title={card.tool.detail} type="body-xs" color="muted">
                 {card.tool.detail}
-              </Text>
+              </Typography>
             )}
           </Section>
         )}
 
         {(unread > 0 || owed > 0) && (
           <Section title="Waiting on">
-            <Text size="sm" className="block">
+            <Typography className="block leading-5" type="body-sm">
               {[
                 unread > 0 ? `${unread} unread message${unread === 1 ? "" : "s"}` : null,
                 owed > 0 ? `${owed} owed repl${owed === 1 ? "y" : "ies"}` : null,
               ]
                 .filter(Boolean)
                 .join(" · ")}
-            </Text>
+            </Typography>
           </Section>
         )}
 
@@ -366,43 +362,46 @@ export default function AgentCard({ id }: { id: string }) {
           <Section title={`Limits · ${card.limits.provider} (${card.limits.account})`}>
             {card.limits.windows.map((w, i) => {
               const pct = Math.max(0, Math.min(100, w.util));
-              const bar = w.exhaustsAt != null ? "bg-warning" : w.stale ? "bg-muted" : "bg-accent";
+              const color = w.exhaustsAt != null ? "warning" : w.stale ? "default" : "accent";
               return (
                 <div key={i} className="space-y-0.5">
                   <div className="flex items-center gap-2">
-                    <Text size="xs" className="min-w-0 flex-1 truncate">
+                    <Typography className="min-w-0 flex-1 truncate leading-4" type="body-xs">
                       {w.label}
-                    </Text>
+                    </Typography>
                     {w.stale && (
                       <Chip size="sm" variant="soft" color="warning">
                         stale
                       </Chip>
                     )}
-                    <Text size="xs" variant="muted">
+                    <Typography type="body-xs" color="muted" className="leading-4">
                       {Math.round(w.util)}%
-                    </Text>
+                    </Typography>
                   </div>
-                  <div
-                    className="h-1.5 w-full overflow-hidden rounded-full bg-default"
-                    role="progressbar"
+                  <ProgressBar.Root
                     aria-label={`${w.label} used`}
-                    aria-valuenow={Math.round(pct)}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
+                    value={pct}
+                    minValue={0}
+                    maxValue={100}
+                    size="sm"
+                    color={color}
+                    className="w-full"
                   >
-                    <div className={`h-full rounded-full ${bar}`} style={{ width: `${pct}%` }} />
-                  </div>
+                    <ProgressBar.Track>
+                      <ProgressBar.Fill />
+                    </ProgressBar.Track>
+                  </ProgressBar.Root>
                   {(w.resetsAt != null || w.exhaustsAt != null) && (
                     <div className="flex flex-wrap gap-x-2">
                       {w.resetsAt != null && (
-                        <Text size="xs" variant="muted">
+                        <Typography type="body-xs" color="muted" className="leading-4">
                           resets {when(w.resetsAt)}
-                        </Text>
+                        </Typography>
                       )}
                       {w.exhaustsAt != null && (
-                        <Text size="xs" className="text-warning">
+                        <Typography className="text-warning leading-4" type="body-xs">
                           runs out at {when(w.exhaustsAt)}, before the reset
-                        </Text>
+                        </Typography>
                       )}
                     </div>
                   )}
@@ -416,21 +415,37 @@ export default function AgentCard({ id }: { id: string }) {
           <Section title="Model and context">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {card.model && (
-                <Text size="sm" className="min-w-0 truncate">
+                <Typography className="min-w-0 truncate leading-5" type="body-sm">
                   {card.model}
-                </Text>
+                </Typography>
               )}
               {card.effort && (
-                <Text size="xs" variant="muted">
+                <Typography type="body-xs" color="muted" className="leading-4">
                   thinking {card.effort}
-                </Text>
-              )}
-              {card.contextPct != null && (
-                <Text size="xs" variant="muted">
-                  context {card.contextPct}%
-                </Text>
+                </Typography>
               )}
             </div>
+            {card.contextPct != null && (
+              <Meter.Root
+                aria-label="Context used"
+                value={Math.max(0, Math.min(100, card.contextPct))}
+                minValue={0}
+                maxValue={100}
+                size="sm"
+                color={card.contextPct >= 90 ? "danger" : card.contextPct >= 70 ? "warning" : "accent"}
+                className="w-full gap-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Typography type="body-xs" color="muted" className="leading-4">
+                    context
+                  </Typography>
+                  <Meter.Output className="leading-4" />
+                </div>
+                <Meter.Track>
+                  <Meter.Fill />
+                </Meter.Track>
+              </Meter.Root>
+            )}
           </Section>
         )}
 
@@ -439,23 +454,23 @@ export default function AgentCard({ id }: { id: string }) {
             <div className="space-y-1">
               {card.cwd && (
                 <Row label="Folder">
-                  <Text size="xs" className="min-w-0 flex-1 truncate" title={card.cwd}>
+                  <Typography className="min-w-0 flex-1 truncate leading-4" title={card.cwd} type="body-xs">
                     {card.cwd}
-                  </Text>
+                  </Typography>
                 </Row>
               )}
               {card.branch && (
                 <Row label="Branch">
-                  <Text size="xs" className="min-w-0 flex-1 truncate">
+                  <Typography className="min-w-0 flex-1 truncate leading-4" type="body-xs">
                     {card.branch}
-                  </Text>
+                  </Typography>
                 </Row>
               )}
               {card.groups.length > 0 && (
                 <Row label="Groups">
-                  <Text size="xs" className="min-w-0 flex-1 truncate">
+                  <Typography className="min-w-0 flex-1 truncate leading-4" type="body-xs">
                     {card.groups.map((g) => g.name || g.id).join(", ")}
-                  </Text>
+                  </Typography>
                 </Row>
               )}
               {card.parent && (
@@ -464,15 +479,15 @@ export default function AgentCard({ id }: { id: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-auto min-h-0 min-w-0 p-0 text-xs font-normal underline"
+                      className="h-auto min-h-11 min-w-11 shrink-0 p-0 text-xs font-normal underline desk:min-h-7 desk:min-w-7"
                       onPress={() => setViewId(card.parent!.id)}
                     >
                       {card.parent.name || card.parent.id}
                     </Button>
                   ) : (
-                    <Text size="xs" className="min-w-0 flex-1 truncate" title={card.parent.id}>
+                    <Typography className="min-w-0 flex-1 truncate leading-4" title={card.parent.id} type="body-xs">
                       {card.parent.name || card.parent.id}
-                    </Text>
+                    </Typography>
                   )}
                 </Row>
               )}

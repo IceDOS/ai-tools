@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import { Button, Checkbox, Chip, CloseButton, Kbd, Separator, Spinner, Text, TextArea, TextField } from "@heroui/react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { ArrowUturnCcwLeft, Paperclip, PaperPlane, Plus } from "@gravity-ui/icons";
+import { Button, Chip, CloseButton, Kbd, Separator, Spinner, Typography, TextArea, TextField, Tooltip } from "@heroui/react";
 import { api } from "../api";
 import { attachLine } from "../lib";
 
@@ -37,6 +38,15 @@ export default function Composer({
   // Off after every send: a debt is asked for per message, never by accident twice.
   const [expectsReply, setExpectsReply] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+
+  // Grows with the draft up to a point; the bar stays one line when empty.
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [text]);
 
   const attach = async (list: Iterable<File>) => {
     for (const file of list) {
@@ -69,11 +79,15 @@ export default function Composer({
     }
   };
 
+  const toggleReply = () => {
+    if (!disabled) setExpectsReply((v) => !v);
+  };
+
   return (
     <>
       <Separator />
       <div
-        className="p-3"
+        className="px-3 pt-2 pb-safe"
         onDragOver={(e) => {
           if (!disabled && e.dataTransfer.types.includes("Files")) e.preventDefault();
         }}
@@ -87,22 +101,26 @@ export default function Composer({
           <div className="mb-2 flex flex-wrap items-center gap-2">
             {files.map((f, i) => (
               <Chip key={f.path} size="sm" variant="secondary" className="gap-1 pl-1 pr-0">
-                {f.image ? <img src={f.url} alt="" className="size-8 rounded object-cover" /> : <span aria-hidden>📎</span>}
+                {f.image ? <img src={f.url} alt="" className="size-8 rounded object-cover" /> : <Paperclip aria-hidden className="size-4" />}
                 <span className="max-w-40 truncate">{f.name}</span>
-                <CloseButton aria-label={`Remove ${f.name}`} onPress={() => setFiles((prev) => prev.filter((_, j) => j !== i))} />
+                <CloseButton
+                  aria-label={`Remove ${f.name}`}
+                  className="size-11 shrink-0 desk:size-6"
+                  onPress={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                />
               </Chip>
             ))}
             {uploading > 0 && (
               <>
                 <Spinner size="sm" aria-label={`Uploading ${uploading} files`} />
-                <Text size="xs" variant="muted">
+                <Typography type="body-xs" color="muted" className="leading-4">
                   Uploading {uploading}…
-                </Text>
+                </Typography>
               </>
             )}
           </div>
         )}
-        <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2">
+        <div className="flex items-end gap-1.5 rounded-2xl bg-field-background p-1">
           <input
             ref={picker}
             type="file"
@@ -113,13 +131,21 @@ export default function Composer({
               e.target.value = "";
             }}
           />
-          <Button variant="ghost" isIconOnly aria-label="Attach files" isDisabled={disabled} onPress={() => picker.current?.click()}>
-            📎
+          <Button
+            variant="ghost"
+            isIconOnly
+            aria-label="Attach files"
+            isDisabled={disabled}
+            className="size-11 shrink-0 rounded-full"
+            onPress={() => picker.current?.click()}
+          >
+            <Plus aria-hidden className="size-5" />
           </Button>
-          <TextField value={text} onChange={setText} isDisabled={disabled} className="w-full" aria-label={placeholder}>
+          <TextField value={text} onChange={setText} isDisabled={disabled} className="min-w-0 flex-1" aria-label={placeholder}>
             <TextArea
-              rows={2}
-              className="w-full resize-none"
+              ref={area}
+              rows={1}
+              className="max-h-40 min-h-11 w-full resize-none border-0 bg-transparent px-1 py-2 shadow-none desk:min-h-10"
               placeholder={placeholder}
               onPaste={(e) => {
                 const pasted = [...e.clipboardData.files];
@@ -135,41 +161,54 @@ export default function Composer({
               }}
             />
           </TextField>
-          <div className="flex flex-col items-center gap-1">
-            <Button variant="primary" onPress={() => void submit()} isDisabled={!ready}>
-              {sending ? <Spinner size="sm" aria-label="Sending" /> : "Send"}
-            </Button>
-            <Checkbox
-              isSelected={expectsReply}
-              onChange={setExpectsReply}
-              isDisabled={disabled}
-              aria-label="Ask the receivers for a reply"
+          <Tooltip delay={300}>
+            <Tooltip.Trigger
+              aria-label={expectsReply ? "Reply expected: on" : "Reply expected: off"}
+              aria-pressed={expectsReply}
+              className={`inline-flex size-11 shrink-0 items-center justify-center rounded-full ${
+                expectsReply ? "bg-accent text-accent-foreground" : "text-muted hover:bg-default hover:text-foreground"
+              } ${disabled ? "opacity-50" : ""}`}
+              onClick={toggleReply}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  toggleReply();
+                }
+              }}
             >
-              <Checkbox.Control>
-                <Checkbox.Indicator />
-              </Checkbox.Control>
-              <Checkbox.Content>Reply</Checkbox.Content>
-            </Checkbox>
-          </div>
-          <div className="col-span-2 col-start-2 mt-1 flex min-w-0 items-center gap-1.5">
-            {error ? (
-              <Text size="xs" variant="danger">
-                {error}
-              </Text>
-            ) : (
-              <>
-                <Kbd>Enter</Kbd>
-                <Text size="xs" variant="muted">
-                  sends ·
-                </Text>
-                <Kbd>Shift</Kbd>
-                <Kbd>Enter</Kbd>
-                <Text size="xs" variant="muted">
-                  new line · paste or drop files to attach
-                </Text>
-              </>
-            )}
-          </div>
+              <ArrowUturnCcwLeft aria-hidden className="size-5" />
+            </Tooltip.Trigger>
+            <Tooltip.Content>Reply expected</Tooltip.Content>
+          </Tooltip>
+          <Button
+            variant="primary"
+            isIconOnly
+            aria-label="Send message"
+            isDisabled={!ready}
+            className="size-11 shrink-0 rounded-full"
+            onPress={() => void submit()}
+          >
+            {sending ? <Spinner size="sm" aria-label="Sending" /> : <PaperPlane aria-hidden className="size-5" />}
+          </Button>
+        </div>
+        <div className="mt-1 min-h-4 px-1">
+          {error ? (
+            <Typography type="body-xs" className="leading-4 text-danger">
+              {error}
+            </Typography>
+          ) : (
+            <div className="hidden items-center gap-1.5 tab:flex">
+              <Kbd>Enter</Kbd>
+              <Typography type="body-xs" color="muted" className="leading-4">
+                sends ·
+              </Typography>
+              <Kbd>Shift</Kbd>
+              <Kbd>Enter</Kbd>
+              <Typography type="body-xs" color="muted" className="leading-4">
+                new line · paste or drop files to attach
+              </Typography>
+            </div>
+          )}
         </div>
       </div>
     </>

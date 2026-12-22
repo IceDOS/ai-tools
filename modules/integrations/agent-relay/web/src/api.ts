@@ -46,6 +46,8 @@ export interface ChannelInfo {
   banned: string[];
   // Messages in the channel (capped at 1000); missing for the synthesized #all of an empty group.
   count?: number;
+  // Newest message, so the UI detects new messages without relying on the count cap.
+  last?: { id: string; ts: string } | null;
 }
 
 export interface GoneInfo {
@@ -62,6 +64,7 @@ export interface ThreadInfo {
   human: boolean;
   count: number;
   last: string;
+  lastId: string | null;
 }
 
 export interface RosterEntry {
@@ -102,6 +105,17 @@ export interface GroupsResponse {
   groups: GroupInfo[];
   roster: RosterEntry[];
   server: ServerInfo;
+}
+
+export type ThemeMode = "system" | "dark" | "light";
+export type NotifyMode = "system" | "sound" | "both" | "none";
+export type NotifyTrigger = "any" | "direct";
+
+// GET /api/config: the UI defaults the Nix module writes; every field is already validated server-side.
+export interface WebConfig {
+  theme: ThemeMode;
+  muteDurations: string[];
+  notifications: { mode: NotifyMode; trigger: NotifyTrigger; muted: boolean };
 }
 
 export interface SpawnOptionsResponse {
@@ -170,28 +184,38 @@ export interface SendResponse {
   withheld?: { to: string; reason: string }[];
 }
 
-export class ApiError extends Error {
+export class HttpError extends Error {
   status: number;
 
   constructor(message: string, status: number) {
     super(message);
-    this.name = "ApiError";
+    this.name = "HttpError";
     this.status = status;
   }
 }
 
+// Old name, kept as an alias so existing imports keep matching the thrown error.
+export { HttpError as ApiError };
+
+let onUnauthorized: (() => void) | undefined;
+
+export function setUnauthorizedHandler(fn?: () => void) {
+  onUnauthorized = fn;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
+  if (res.status === 401 && !/\/api\/login(?:\?|$)/.test(path)) onUnauthorized?.();
   const text = await res.text();
   let data: unknown;
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    throw new ApiError(`${res.status} ${res.statusText}`, res.status);
+    throw new HttpError(`${res.status} ${res.statusText}`, res.status);
   }
   if (!res.ok) {
     const message = (data as { error?: string }).error ?? `${res.status} ${res.statusText}`;
-    throw new ApiError(message, res.status);
+    throw new HttpError(message, res.status);
   }
   return data as T;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
   Button,
@@ -14,36 +14,97 @@ import {
   Select,
   Spinner,
   Tabs,
-  Text,
+  Typography,
   TextArea,
   TextField,
 } from "@heroui/react";
 
-// A modal with a title and a footer; the body is the caller's form.
+// 44px targets below the desktop breakpoint, comfortable ones above it (G7).
+const TOUCH = "min-h-11 min-w-11 desk:min-h-8 desk:min-w-8";
+
+// Dialogs opened from a controlled flag have no trigger of their own: remember what had focus when
+// they opened and hand it back on close, so Esc and Cancel return the user where they were (G12).
+// Focus events that land inside transient overlays must not become the "return" target.
+const OVERLAY_SELECTOR = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[role="tooltip"]';
+let lastOutsideFocus: HTMLElement | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "focusin",
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target === document.body) return;
+      if (target.closest(OVERLAY_SELECTOR)) return;
+      lastOutsideFocus = target;
+    },
+    true,
+  );
+}
+
+export function useReturnFocus(open: boolean, fallback?: React.RefObject<HTMLElement | null>) {
+  const saved = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (open) {
+      // By the time this effect runs the dialog may already hold focus, so read the element that
+      // was focused before it opened (or the explicit trigger ref, which wins when present).
+      const active = document.activeElement;
+      const outside =
+        active instanceof HTMLElement && active !== document.body && !active.closest(OVERLAY_SELECTOR)
+          ? active
+          : null;
+      saved.current = fallback?.current ?? outside ?? lastOutsideFocus;
+      return;
+    }
+    const target = saved.current ?? fallback?.current;
+    saved.current = null;
+    if (!target?.isConnected) return;
+    const raf = requestAnimationFrame(() => {
+      if (target.isConnected) target.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open, fallback]);
+}
+
+// A modal with a title and a footer; the body is the caller's form. Wide sheets get room to lay
+// their content out in two panes once the viewport allows it.
 function Sheet({
   open,
   onClose,
   title,
+  description,
   children,
   footer,
+  wide,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  description?: string;
   children: React.ReactNode;
   footer: React.ReactNode;
+  wide?: boolean;
 }) {
+  useReturnFocus(open);
   return (
     <Modal isOpen={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <Modal.Container>
-        <Modal.Dialog>
-          <Modal.Header>
-            <Modal.Heading>{title}</Modal.Heading>
-          </Modal.Header>
-          <Modal.Body>{children}</Modal.Body>
-          <Modal.Footer>{footer}</Modal.Footer>
-        </Modal.Dialog>
-      </Modal.Container>
+      <Modal.Backdrop>
+        <Modal.Container placement="center" scroll="inside">
+          <Modal.Dialog
+            className={`flex max-h-[calc(100dvh-2rem)] w-[min(calc(100vw-2rem),${wide ? "52rem" : "30rem"})] max-w-full flex-col`}
+          >
+            <Modal.CloseTrigger className="min-h-11 min-w-11 desk:min-h-7 desk:min-w-7" />
+            <Modal.Header>
+              <Modal.Heading>{title}</Modal.Heading>
+              {description && (
+                <Typography type="body-sm" color="muted" className="leading-5">
+                  {description}
+                </Typography>
+              )}
+            </Modal.Header>
+            <Modal.Body className="min-h-0 flex-1 overflow-y-auto">{children}</Modal.Body>
+            <Modal.Footer>{footer}</Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </Modal>
   );
 }
@@ -92,29 +153,33 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  useReturnFocus(open);
   return (
     <AlertDialog isOpen={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <AlertDialog.Container placement="center">
-        <AlertDialog.Dialog>
-          <AlertDialog.Header>
-            <AlertDialog.Icon status={danger ? "danger" : "warning"} />
-            <AlertDialog.Heading>{title}</AlertDialog.Heading>
-          </AlertDialog.Header>
-          <AlertDialog.Body>
-            <Text size="sm" variant="muted">
-              {body}
-            </Text>
-          </AlertDialog.Body>
-          <AlertDialog.Footer>
-            <Button variant="tertiary" onPress={onClose}>
-              Cancel
-            </Button>
-            <Button variant={danger ? "danger" : "primary"} onPress={onConfirm}>
-              {confirmLabel}
-            </Button>
-          </AlertDialog.Footer>
-        </AlertDialog.Dialog>
-      </AlertDialog.Container>
+      <AlertDialog.Backdrop>
+        <AlertDialog.Container placement="center">
+          <AlertDialog.Dialog className="w-[min(calc(100vw-2rem),26rem)] max-w-full">
+            <AlertDialog.CloseTrigger className="min-h-11 min-w-11 desk:min-h-7 desk:min-w-7" />
+            <AlertDialog.Header>
+              <AlertDialog.Icon status={danger ? "danger" : "warning"} />
+              <AlertDialog.Heading>{title}</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body>
+              <Typography type="body-sm" color="muted" className="leading-5">
+                {body}
+              </Typography>
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button variant="tertiary" className={TOUCH} onPress={onClose}>
+                Cancel
+              </Button>
+              <Button variant={danger ? "danger" : "primary"} className={TOUCH} onPress={onConfirm}>
+                {confirmLabel}
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
     </AlertDialog>
   );
 }
@@ -162,10 +227,10 @@ export function NewChannelDialog({
       title="New channel"
       footer={
         <>
-          <Button variant="tertiary" onPress={onClose}>
+          <Button variant="tertiary" className={TOUCH} onPress={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit" form="new-channel" isDisabled={!valid}>
+          <Button variant="primary" type="submit" form="new-channel" isDisabled={!valid} className={TOUCH}>
             Create
           </Button>
         </>
@@ -179,9 +244,9 @@ export function NewChannelDialog({
           void create();
         }}
       >
-        <Text size="sm" variant="muted">
+        <Typography type="body-sm" color="muted" className="leading-5">
           Channel in group {group}. You join it automatically.
-        </Text>
+        </Typography>
         <Field
           label="Name"
           value={name}
@@ -244,10 +309,10 @@ export function NewGroupDialog({
       title="New group"
       footer={
         <>
-          <Button variant="tertiary" onPress={onClose}>
+          <Button variant="tertiary" className={TOUCH} onPress={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit" form="new-group" isDisabled={!!invalid}>
+          <Button variant="primary" type="submit" form="new-group" isDisabled={!!invalid} className={TOUCH}>
             Create group
           </Button>
         </>
@@ -261,9 +326,9 @@ export function NewGroupDialog({
           void create();
         }}
       >
-        <Text size="sm" variant="muted">
+        <Typography type="body-sm" color="muted" className="leading-5">
           A group you create stays here even when it is empty, so you can add an agent to it.
-        </Text>
+        </Typography>
         <Field
           label="Name"
           value={name}
@@ -317,10 +382,10 @@ export function RenameGroupDialog({
       title="Rename group"
       footer={
         <>
-          <Button variant="tertiary" onPress={onClose}>
+          <Button variant="tertiary" className={TOUCH} onPress={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit" form="rename-group" isDisabled={!!invalid}>
+          <Button variant="primary" type="submit" form="rename-group" isDisabled={!!invalid} className={TOUCH}>
             Rename
           </Button>
         </>
@@ -364,14 +429,14 @@ export function CopyField({ text, label }: { text: string; label?: string }) {
   return (
     <div className="space-y-1">
       {label && (
-        <Text size="xs" variant="muted">
+        <Typography type="body-xs" color="muted" className="leading-4">
           {label}
-        </Text>
+        </Typography>
       )}
       <InputGroup className="w-full">
         <InputGroup.Input value={text} readOnly aria-label={label ?? "text to copy"} className="truncate font-mono" />
         <InputGroup.Suffix>
-          <Button size="sm" variant="secondary" onPress={() => void copy()} aria-label={`Copy ${text}`}>
+          <Button size="sm" variant="secondary" className={TOUCH} onPress={() => void copy()} aria-label={`Copy ${text}`}>
             {copied ? "Copied" : "Copy"}
           </Button>
         </InputGroup.Suffix>
@@ -484,41 +549,53 @@ export function AddAgentDialog({
     <Sheet
       open={open}
       onClose={onClose}
+      wide
       title={`Add an agent to ${groupLabel}`}
       footer={
         tab === "existing" ? (
-          <Button variant="tertiary" onPress={onClose}>
+          <Button variant="tertiary" className={TOUCH} onPress={onClose}>
             Close
           </Button>
         ) : spawned ? (
-          <Button variant="primary" onPress={onClose}>
+          <Button variant="primary" className={TOUCH} onPress={onClose}>
             Done
           </Button>
         ) : (
           <>
-            <Button variant="tertiary" onPress={onClose}>
+            <Button variant="tertiary" className={TOUCH} onPress={onClose}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit" form="spawn-agent" isDisabled={!ready || busy}>
+            <Button variant="primary" type="submit" form="spawn-agent" isDisabled={!ready || busy} className={TOUCH}>
               {busy ? "Spawning…" : "Spawn"}
             </Button>
           </>
         )
       }
     >
-      <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key === "existing" ? "existing" : "new")}>
-        <Tabs.List aria-label="Add agent">
-          <Tabs.Tab id="existing">Existing</Tabs.Tab>
-          <Tabs.Tab id="new">New</Tabs.Tab>
+      <Tabs
+        selectedKey={tab}
+        onSelectionChange={(key) => setTab(key === "existing" ? "existing" : "new")}
+        className="grid gap-4 tab:grid-cols-[10rem_minmax(0,1fr)] tab:items-start"
+      >
+        <Tabs.List
+          aria-label="Add agent"
+          className="flex gap-1 overflow-x-auto tab:col-start-1 tab:row-span-full tab:flex-col tab:overflow-visible"
+        >
+          <Tabs.Tab id="existing" className="min-h-11 tab:justify-start desk:min-h-8">
+            Existing
+          </Tabs.Tab>
+          <Tabs.Tab id="new" className="min-h-11 tab:justify-start desk:min-h-8">
+            New
+          </Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel id="existing" className="space-y-3">
-          <Text size="sm" variant="muted" className="block">
+        <Tabs.Panel id="existing" className="space-y-3 tab:col-start-2">
+          <Typography className="block leading-5" type="body-sm" color="muted">
             Any live agent can join several groups at once.
-          </Text>
+          </Typography>
           {candidates.length === 0 ? (
-            <Text size="sm" variant="muted" className="block">
+            <Typography className="block leading-5" type="body-sm" color="muted">
               Every live agent is already in this group.
-            </Text>
+            </Typography>
           ) : (
             <ListBox
               aria-label={`Agents that can join ${groupLabel}`}
@@ -526,29 +603,29 @@ export function AddAgentDialog({
               onAction={(key) => void add(String(key))}
             >
               {candidates.map((c) => (
-                <ListBoxItem key={c.id} id={c.id} textValue={c.name || c.id}>
-                  <Text size="sm" className="min-w-0 flex-1 truncate">
+                <ListBoxItem key={c.id} id={c.id} textValue={c.name || c.id} className="min-h-11 desk:min-h-8">
+                  <Typography className="min-w-0 flex-1 truncate leading-5" type="body-sm">
                     + {c.name || c.id} · {c.kind}
                     {c.groups.length ? ` · in ${c.groups.map((g) => c.groupNames[g] || g).join(", ")}` : " · no group"}
-                  </Text>
+                  </Typography>
                   {adding === c.id && <Spinner size="sm" aria-label="Adding" />}
                 </ListBoxItem>
               ))}
             </ListBox>
           )}
           {addError && (
-            <Text size="xs" variant="danger">
+            <Typography type="body-xs" className="leading-4 text-danger">
               {addError}
-            </Text>
+            </Typography>
           )}
         </Tabs.Panel>
-        <Tabs.Panel id="new" className="space-y-3">
+        <Tabs.Panel id="new" className="space-y-3 tab:col-start-2">
           {spawned ? (
             <div className="space-y-3">
-              <Text size="sm" variant="muted">
+              <Typography type="body-sm" color="muted" className="leading-5">
                 Spawned <span className="font-mono">{spawned.id}</span> into {groupLabel}. It joins the group when it
                 registers; attach to it in a terminal with:
-              </Text>
+              </Typography>
               <CopyField label="attach command" text={spawned.attach} />
             </div>
           ) : (
@@ -560,10 +637,10 @@ export function AddAgentDialog({
                 void submit();
               }}
             >
-              <Text size="sm" variant="muted">
+              <Typography type="body-sm" color="muted" className="leading-5">
                 Starts a detached tmux session in {groupLabel} and hands the new agent the group. The agent joins when it
                 registers.
-              </Text>
+              </Typography>
               <Select
                 aria-label="Agent"
                 className="w-full"
@@ -572,7 +649,7 @@ export function AddAgentDialog({
                 onSelectionChange={(key) => setAgent(key === null ? "" : String(key))}
                 isDisabled={!options?.agents.length}
               >
-                <Select.Trigger>
+                <Select.Trigger className="min-h-11 desk:min-h-9">
                   <Select.Value />
                   <Select.Indicator />
                 </Select.Trigger>
@@ -594,9 +671,9 @@ export function AddAgentDialog({
               </TextField>
               <Field label="Name" value={name} onChange={setName} placeholder="reviewer" description="Optional." error={nameInvalid ? "1-32 printable characters." : null} />
               {error && (
-                <Text size="xs" variant="danger">
+                <Typography type="body-xs" className="leading-4 text-danger">
                   {error}
-                </Text>
+                </Typography>
               )}
             </Form>
           )}

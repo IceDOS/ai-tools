@@ -1,12 +1,94 @@
-/*
- Every piece of chrome comes from @heroui/react: Text, Card, Surface, Chip, Avatar, ListBox, Dropdown,
- Separator, Modal, AlertDialog, Tooltip, Kbd, Spinner, Skeleton, EmptyState. Tailwind utilities are kept
- for layout only (flex, grid, gap, padding, size, overflow, position, truncate) plus a handful of things
- HeroUI v3 has no component for: the status Dot (Pin.tsx), the accent fill on your own message bubble,
- image thumbnails, the two initials inside an Avatar.Fallback, and the lightbox arrows, which carry their
- own shadow and hairline ring so they stay legible over whatever picture the viewer is showing.
-*/
 @import "@heroui/styles";
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+/* Layout tokens: tablet 768, desktop 1200, 15px body/messages. */
+@theme {
+  --breakpoint-tab: 768px;
+  --breakpoint-desk: 1200px;
+  --text-base: 0.9375rem;
+}
+
+/* Discord-like built-in palettes. theme.ts sets data-stylix="1" while Stylix inline vars are
+   active, so these never fight a Stylix palette. */
+[data-theme="dark"]:not([data-stylix]) {
+  color-scheme: dark;
+  --background: #313338;
+  --foreground: #f2f3f5;
+  --surface: #2b2d31;
+  --surface-foreground: #f2f3f5;
+  --surface-secondary: #2b2d31;
+  --surface-secondary-foreground: #f2f3f5;
+  --surface-tertiary: #232428;
+  --surface-tertiary-foreground: #f2f3f5;
+  --overlay: #111214;
+  --overlay-foreground: #f2f3f5;
+  --muted: #a8b0ba;
+  --scrollbar: #1e1f22;
+  --default: #404249;
+  --default-foreground: #f2f3f5;
+  --field-background: #383a40;
+  --field-foreground: #f2f3f5;
+  --field-placeholder: #a8b0ba;
+  --accent: #5865f2;
+  --accent-foreground: #ffffff;
+  --success: #23a55a;
+  --success-foreground: #111214;
+  --warning: #f0b232;
+  --warning-foreground: #111214;
+  --danger: #f23f43;
+  --danger-foreground: #111214;
+  --segment: #232428;
+  --segment-foreground: #f2f3f5;
+  --border: #3f4147;
+  --separator: #3f4147;
+  --focus: #5865f2;
+  --link: #00a8fc;
+  --backdrop: rgba(0, 0, 0, 0.6);
+  --accent-soft-foreground: #b6bcff;
+  --success-soft-foreground: #82e6a6;
+  --warning-soft-foreground: #ffd982;
+  --danger-soft-foreground: #ffa0a4;
+}
+
+[data-theme="light"]:not([data-stylix]) {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #313338;
+  --surface: #f2f3f5;
+  --surface-foreground: #313338;
+  --surface-secondary: #ebedef;
+  --surface-secondary-foreground: #313338;
+  --surface-tertiary: #e3e5e8;
+  --surface-tertiary-foreground: #313338;
+  --overlay: #ffffff;
+  --overlay-foreground: #313338;
+  --muted: #5f626b;
+  --scrollbar: #e3e5e8;
+  --default: #e3e5e8;
+  --default-foreground: #313338;
+  --field-background: #ebedef;
+  --field-foreground: #313338;
+  --field-placeholder: #5f626b;
+  --accent: #5865f2;
+  --accent-foreground: #ffffff;
+  --success: #23a55a;
+  --success-foreground: #111214;
+  --warning: #f0b232;
+  --warning-foreground: #111214;
+  --danger: #f23f43;
+  --danger-foreground: #111214;
+  --segment: #ffffff;
+  --segment-foreground: #313338;
+  --border: #e3e5e8;
+  --separator: #e3e5e8;
+  --focus: #5865f2;
+  --link: #0066d6;
+  --backdrop: rgba(0, 0, 0, 0.5);
+  --accent-soft-foreground: #2b3499;
+  --success-soft-foreground: #145c30;
+  --warning-soft-foreground: #6b4e00;
+  --danger-soft-foreground: #9e1c20;
+}
 
 html,
 body,
@@ -14,8 +96,48 @@ body,
   height: 100%;
 }
 
+/* dvh root + no rubber-band scroll; the app scrolls inside its own panes. */
+html {
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#root {
+  height: 100%;
+}
+
+/* Keyboard focus gets one ring everywhere; mouse clicks stay quiet. */
+:where(button, [role="button"], a, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Composer bar bottom padding clears the home indicator. */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
 /* Thin scrollbars so the panes stay calm in both themes. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--color-separator) transparent;
+}
+
+/* HeroUI fades whole overlays on enter, making cards see-through; keep the motion, not the fade. */
+:is(
+  .popover,
+  .dropdown__popover,
+  .tooltip,
+  .modal__backdrop,
+  .modal__container,
+  .alert-dialog__backdrop,
+  .alert-dialog__container,
+  .drawer__backdrop
+)[data-entering="true"] {
+  opacity: 1 !important;
 }

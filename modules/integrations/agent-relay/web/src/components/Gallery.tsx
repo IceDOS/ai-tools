@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { Button, CloseButton, Link, Modal, Separator, Text } from "@heroui/react";
+import { Button, CloseButton, Link, Modal, Separator, Typography } from "@heroui/react";
+import { ChevronLeft, ChevronRight } from "@gravity-ui/icons";
 import type { Item } from "../api";
 import { clock, splitAttachments } from "../lib";
 
@@ -16,24 +17,6 @@ export function imagesOf(items: Item[]): GalleryImage[] {
     }
   }
   return out;
-}
-
-// A stroke chevron rather than the "←" glyph: in a 40px circle a text arrow reads as a dash.
-function Chevron({ back }: { back?: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-      className="size-5"
-    >
-      <path d={back ? "M14.5 5.5 8 12l6.5 6.5" : "M9.5 5.5 16 12l-6.5 6.5"} />
-    </svg>
-  );
 }
 
 // A lightbox built from the dialog we already use: click an image, then step through the thread.
@@ -71,63 +54,65 @@ export default function Gallery({
   }, [index, many, at]);
   return (
     <Modal isOpen={index !== null && !!image} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Container placement="center" variant="blur">
-        <Modal.Dialog className="h-[86vh] w-[92vw] max-w-[84rem]">
-          {image && (
-            <>
-              <Modal.Header className="flex-row items-center gap-2 px-4 pt-4">
-                <Modal.Heading className="min-w-0 flex-1 truncate">{image.name}</Modal.Heading>
-                {many && (
-                  <Text size="xs" variant="muted">
-                    {at + 1} / {images.length}
-                  </Text>
-                )}
-                <CloseButton aria-label="Close the image" onPress={onClose} />
-              </Modal.Header>
-              <Modal.Body className="relative flex min-h-0 flex-1 items-center justify-center p-2">
-                <img
-                  src={image.url}
-                  alt={image.name}
-                  className="max-h-full max-w-full rounded-2xl object-contain"
-                />
-                {many && (
-                  <>
-                    <Button
-                      variant="secondary"
-                      size="lg"
-                      isIconOnly
-                      aria-label="Previous image"
-                      className={`left-4 ${arrow}`}
-                      onPress={() => step(-1)}
-                    >
-                      <Chevron back />
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="lg"
-                      isIconOnly
-                      aria-label="Next image"
-                      className={`right-4 ${arrow}`}
-                      onPress={() => step(1)}
-                    >
-                      <Chevron />
-                    </Button>
-                  </>
-                )}
-              </Modal.Body>
-              <Separator />
-              <Modal.Footer className="items-center justify-between px-4 py-3">
-                <Text size="xs" variant="muted" className="min-w-0 truncate">
-                  {labelOf(image.from)} · {clock(image.ts)}
-                </Text>
-                <Link href={image.url} target="_blank" rel="noreferrer" className="shrink-0 text-xs">
-                  Open original
-                </Link>
-              </Modal.Footer>
-            </>
-          )}
-        </Modal.Dialog>
-      </Modal.Container>
+      <Modal.Backdrop variant="blur">
+        <Modal.Container placement="center" className="p-0 tab:p-4">
+          <Modal.Dialog className="h-dvh w-screen max-w-none rounded-none p-0 tab:h-[86dvh] tab:w-[92vw] tab:max-w-[84rem] tab:rounded-2xl">
+            {image && (
+              <>
+                <Modal.Header className="flex-row items-center gap-2 px-4 pt-[max(1rem,env(safe-area-inset-top))] tab:pt-4">
+                  <Modal.Heading className="min-w-0 flex-1 truncate">{image.name}</Modal.Heading>
+                  {many && (
+                    <Typography type="body-xs" color="muted" className="leading-4">
+                      {at + 1} / {images.length}
+                    </Typography>
+                  )}
+                  <CloseButton aria-label="Close the image" onPress={onClose} />
+                </Modal.Header>
+                <Modal.Body className="relative flex min-h-0 flex-1 items-center justify-center p-0 tab:p-2">
+                  <img
+                    src={image.url}
+                    alt={image.name}
+                    className="max-h-full max-w-full rounded-none object-contain tab:rounded-2xl"
+                  />
+                  {many && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="lg"
+                        isIconOnly
+                        aria-label="Previous image"
+                        className={`left-2 tab:left-4 ${arrow}`}
+                        onPress={() => step(-1)}
+                      >
+                        <ChevronLeft aria-hidden className="size-5" />
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="lg"
+                        isIconOnly
+                        aria-label="Next image"
+                        className={`right-2 tab:right-4 ${arrow}`}
+                        onPress={() => step(1)}
+                      >
+                        <ChevronRight aria-hidden className="size-5" />
+                      </Button>
+                    </>
+                  )}
+                </Modal.Body>
+                <Separator />
+                <Modal.Footer className="items-center justify-between px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  <Typography className="min-w-0 truncate leading-4" type="body-xs" color="muted">
+                    {labelOf(image.from)} · {clock(image.ts)}
+                  </Typography>
+                  <Link href={image.url} target="_blank" rel="noreferrer" className="shrink-0 text-xs">
+                    Open original
+                  </Link>
+                </Modal.Footer>
+              </>
+            )}
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </Modal>
   );
 }

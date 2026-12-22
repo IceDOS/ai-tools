@@ -1,4 +1,4 @@
-import { Avatar, Separator, Text, Tooltip } from "@heroui/react";
+import { Avatar, Separator, Typography, Tooltip } from "@heroui/react";
 import type { MessageItem } from "../api";
 import { clock } from "../lib";
 import { colorOf, type PinColor } from "./Pin";
@@ -17,11 +17,17 @@ const FILL: Record<PinColor, string> = {
 };
 
 // Read faces are filled, one that has not read yet is a hollow dashed ring.
+// 3.2.9's avatar is a rounded rect; the faces overlap, so they have to be circles or the
+// straight edges and dashed borders read as seams.
 function Face({ id, name, read }: { id: string; name: string | null; read: boolean }) {
   return (
-    <Avatar size="sm" className="-ml-1 first:ml-0" aria-label={`${name || id}, ${read ? "read" : "not read"}`}>
+    <Avatar
+      size="sm"
+      className="-ml-1 size-5 rounded-full first:ml-0"
+      aria-label={`${name || id}, ${read ? "read" : "not read"}`}
+    >
       <Avatar.Fallback
-        className={`uppercase ${read ? FILL[colorOf(id)] : "border border-dashed border-muted bg-background text-muted"}`}
+        className={`rounded-full uppercase text-[10px] ${read ? FILL[colorOf(id)] : "border border-dashed border-muted bg-background text-muted"}`}
       >
         {(name || id).slice(0, 2)}
       </Avatar.Fallback>
@@ -33,18 +39,18 @@ function List({ title, rows, nameOf, time }: { title: string; rows: Receipt[]; n
   if (!rows.length) return null;
   return (
     <div>
-      <Text size="xs" variant="muted" className="block">
+      <Typography className="block leading-4" type="body-xs" color="muted">
         {title}
-      </Text>
+      </Typography>
       {rows.map((r) => (
         <div key={r.id} className="flex gap-3">
-          <Text size="xs" className="flex-1">
+          <Typography className="flex-1 leading-4" type="body-xs">
             {nameOf(r.id) || r.id}
-          </Text>
+          </Typography>
           {time && r.at && (
-            <Text size="xs" variant="muted">
+            <Typography type="body-xs" color="muted" className="leading-4">
               {clock(r.at)}
-            </Text>
+            </Typography>
           )}
         </div>
       ))}
@@ -53,7 +59,7 @@ function List({ title, rows, nameOf, time }: { title: string; rows: Receipt[]; n
 }
 
 // Delivered means the agent has the message in its context; read means the turn that saw it ended.
-export default function Receipts({ receipts, nameOf, mine }: { receipts: Receipt[]; nameOf: (id: string) => string | null; mine: boolean }) {
+export default function Receipts({ receipts, nameOf }: { receipts: Receipt[]; nameOf: (id: string) => string | null; mine: boolean }) {
   if (!receipts.length) return null;
   const read = receipts.filter((r) => r.state === "read" || r.state === "delivered");
   const waiting = receipts.filter((r) => r.state === "queued");
@@ -61,16 +67,19 @@ export default function Receipts({ receipts, nameOf, mine }: { receipts: Receipt
   const faces = [...read, ...waiting].slice(0, MAX_FACES);
   const more = read.length + waiting.length - faces.length;
   return (
-    <div className={`flex pt-0.5 ${mine ? "justify-end" : ""}`}>
+    <div className="flex pt-0.5">
       <Tooltip delay={200}>
-        <Tooltip.Trigger aria-label={`Read by ${read.length} of ${receipts.length}`} className="inline-flex w-fit items-center">
+        <Tooltip.Trigger
+          aria-label={`Read by ${read.length} of ${receipts.length}`}
+          className="inline-flex min-h-11 w-fit items-center rounded-full desk:min-h-6"
+        >
           {faces.map((r) => (
             <Face key={r.id} id={r.id} name={nameOf(r.id)} read={read.includes(r)} />
           ))}
           {more > 0 && (
-            <Text size="xs" variant="muted" className="ml-1">
+            <Typography className="ml-1 leading-4" type="body-xs" color="muted">
               +{more}
-            </Text>
+            </Typography>
           )}
         </Tooltip.Trigger>
         <Tooltip.Content className="space-y-2 py-2">

@@ -1,7 +1,20 @@
-import { useContext, useId } from "react";
-import { Chip, Dropdown, Popover, buttonVariants } from "@heroui/react";
-import { CardContext } from "../lib";
+import { useContext, useId, type RefObject } from "react";
+import { Ellipsis } from "@gravity-ui/icons";
+import {
+  Chip,
+  Description,
+  Drawer,
+  Dropdown,
+  Header,
+  Label,
+  Popover,
+  Separator,
+  Typography,
+  buttonVariants,
+} from "@heroui/react";
+import { CardContext, useLayoutMode } from "../lib";
 import AgentCard from "./AgentCard";
+import { Avatar, type AvatarSize } from "./Avatar";
 
 // HeroUI's chip colours carry the tint: the id picks one, so a renamed agent keeps its colour.
 const COLORS = ["accent", "success", "warning", "danger", "default"] as const;
@@ -13,49 +26,118 @@ export function colorOf(id: string): PinColor {
   return COLORS[h % COLORS.length];
 }
 
-// A pin is a soft chip; the human is the only one wearing the accent.
+// 44px on touch layouts, 28px once there is a mouse (G7: nothing under 24px, 44 below 1200).
+const HIT = "min-h-11 min-w-11 desk:min-h-7 desk:min-w-7";
+
+export interface PinProps {
+  id: string;
+  name?: string | null;
+  kind?: string;
+  human?: boolean;
+  variant?: "chip" | "avatar";
+  size?: AvatarSize;
+  showName?: boolean;
+  opener?: string;
+  status?: DotTone | null;
+  placement?: "bottom start" | "left top";
+  onOpen?: (id: string, opener: string) => void;
+  className?: string;
+}
+
+// A pin is a soft chip or an avatar; the human is the only one wearing the accent.
 export function Pin({
   id,
   name,
   kind,
   human,
+  variant = "chip",
+  size = "md",
+  showName = true,
+  opener,
+  status,
+  placement = "bottom start",
   onOpen,
-}: {
-  id: string;
-  name?: string | null;
-  kind?: string;
-  human?: boolean;
-  onOpen?: (id: string, opener: string) => void;
-}) {
+  className,
+}: PinProps) {
   const card = useContext(CardContext);
-  const me = useId();
-  const chip = human ? (
-    <Chip size="md" variant="primary" color="accent" className="shrink-0">
-      you
-    </Chip>
-  ) : (
-    <Chip size="md" variant="soft" color={colorOf(id)} className="min-w-0 max-w-full shrink" title={id}>
-      <span className="min-w-0 truncate">{name || <span className="font-mono">{id}</span>}</span>
-    </Chip>
-  );
+  const mode = useLayoutMode();
+  const autoId = useId();
+  const me = opener ?? autoId;
+  const label = name || id;
+
+  const body =
+    variant === "avatar" ? (
+      <span className="flex min-w-0 items-center gap-2">
+        <Avatar id={id} name={name} kind={kind} human={human} size={size} status={status} />
+        {showName && (
+          <Typography className="min-w-0 truncate leading-5" type="body-sm">
+            {label}
+          </Typography>
+        )}
+      </span>
+    ) : human ? (
+      <Chip size="md" variant="primary" color="accent" className="shrink-0">
+        you
+      </Chip>
+    ) : (
+      <Chip size="md" variant="soft" color={colorOf(id)} className="min-w-0 max-w-full shrink" title={id}>
+        <span className="min-w-0 truncate">{name || <span className="font-mono">{id}</span>}</span>
+      </Chip>
+    );
+
   // Human pins, script pins, sidebar pins (no onOpen) and pins outside the provider stay plain.
-  if (human || kind === "script" || !onOpen || !card) return chip;
+  if (human || kind === "script" || !onOpen || !card) {
+    return <span className={className}>{body}</span>;
+  }
+
   const isOpen = card.openId === id && card.opener === me;
-  return (
-    <Popover.Root isOpen={isOpen} onOpenChange={(open) => (open ? onOpen(id, me) : card.close())}>
-      <Popover.Trigger
-        aria-label={`Open ${name || id} card`}
-        tabIndex={0}
-        className="inline-flex min-w-0 max-w-full shrink rounded-full"
-      >
-        {chip}
-      </Popover.Trigger>
-      <Popover.Content placement="bottom start" className="overflow-hidden p-0">
-        <Popover.Dialog
-          aria-label={`${name || id} card`}
-          className="flex max-h-[inherit] w-96 max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
+  const onOpenChange = (open: boolean) => (open ? onOpen(id, me) : card.close());
+
+  if (mode === "phone") {
+    return (
+      <Drawer.Root isOpen={isOpen} onOpenChange={onOpenChange}>
+        <Drawer.Trigger
+          aria-label={`Open ${label} card`}
+          className={`${HIT} h-auto min-w-0 shrink justify-start rounded-full bg-transparent p-0 data-[hovered]:bg-transparent ${className ?? ""}`}
         >
-          <AgentCard id={id} />
+          {body}
+        </Drawer.Trigger>
+        <Drawer.Backdrop>
+          <Drawer.Content placement="bottom">
+            <Drawer.Dialog className="flex h-auto max-h-[min(88dvh,44rem)] flex-col overflow-hidden p-0">
+              <Drawer.Heading className="sr-only">{label}</Drawer.Heading>
+              <Drawer.Body className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+                <AgentCard id={id} close={<Drawer.CloseTrigger className="static min-h-11 min-w-11" />} />
+              </Drawer.Body>
+            </Drawer.Dialog>
+          </Drawer.Content>
+        </Drawer.Backdrop>
+      </Drawer.Root>
+    );
+  }
+
+  return (
+    <Popover.Root isOpen={isOpen} onOpenChange={onOpenChange}>
+      <Popover.Trigger
+        aria-label={`Open ${label} card`}
+        tabIndex={0}
+        className={`inline-flex ${HIT} max-w-full shrink items-center justify-center rounded-full ${className ?? ""}`}
+      >
+        {body}
+      </Popover.Trigger>
+      <Popover.Content
+        placement={placement}
+        shouldFlip
+        containerPadding={12}
+        className="overflow-hidden p-0"
+      >
+        <Popover.Dialog
+          aria-label={`${label} card`}
+          className="flex h-auto max-h-[inherit] w-96 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden p-0"
+        >
+          <div className="flex min-h-0 max-h-[min(32rem,calc(100dvh-1.5rem))] flex-col overflow-hidden">
+            <AgentCard id={id} />
+          </div>
         </Popover.Dialog>
       </Popover.Content>
     </Popover.Root>
@@ -80,17 +162,113 @@ export function Dot({ tone, size = "xs" }: { tone: DotTone; size?: keyof typeof 
   return <span aria-hidden className={`${SIZE[size]} shrink-0 rounded-full ${TONE[tone]}`} />;
 }
 
-export type MenuEntry = { id: string; label: string; danger?: boolean; disabled?: boolean };
+// A menu entry: a plain action, a sectioned group, or a submenu (the chevron comes with it).
+export type MenuEntry = {
+  id: string;
+  label: string;
+  danger?: boolean;
+  disabled?: boolean;
+  description?: string;
+  section?: string;
+  submenu?: MenuEntry[];
+};
+
+function groups(items: MenuEntry[]): { section?: string; items: MenuEntry[] }[] {
+  const out: { section?: string; items: MenuEntry[] }[] = [];
+  for (const item of items) {
+    const last = out[out.length - 1];
+    if (last && last.section === item.section) last.items.push(item);
+    else out.push({ section: item.section, items: [item] });
+  }
+  // Destructive actions sit last inside their group (A4).
+  for (const g of out) g.items.sort((a, b) => Number(!!a.danger) - Number(!!b.danger));
+  return out;
+}
+
+function MenuItems({ items, onAction }: { items: MenuEntry[]; onAction: (id: string) => void }) {
+  return (
+    <>
+      {groups(items).map((g, gi) => [
+        gi > 0 ? <Separator key={`sep-${gi}`} className="my-1" /> : null,
+        g.section ? (
+          <Dropdown.Section key={`sec-${gi}`}>
+            <Header>{g.section}</Header>
+            {g.items.map((i) => (
+              <Entry key={i.id} entry={i} onAction={onAction} />
+            ))}
+          </Dropdown.Section>
+        ) : (
+          g.items.map((i) => <Entry key={i.id} entry={i} onAction={onAction} />)
+        ),
+      ])}
+    </>
+  );
+}
+
+function Entry({ entry, onAction }: { entry: MenuEntry; onAction: (id: string) => void }) {
+  const content = (
+    <>
+      <Label>{entry.label}</Label>
+      {entry.description && <Description>{entry.description}</Description>}
+    </>
+  );
+  if (entry.submenu?.length) {
+    return (
+      <Dropdown.SubmenuTrigger>
+        <Dropdown.Item
+          id={entry.id}
+          textValue={entry.label}
+          variant={entry.danger ? "danger" : "default"}
+          isDisabled={entry.disabled}
+        >
+          {content}
+          <Dropdown.SubmenuIndicator />
+        </Dropdown.Item>
+        <Dropdown.Popover>
+          <Dropdown.Menu
+            aria-label={entry.label}
+            disabledKeys={entry.submenu.filter((i) => i.disabled).map((i) => i.id)}
+            onAction={(key) => onAction(String(key))}
+          >
+            <MenuItems items={entry.submenu} onAction={onAction} />
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown.SubmenuTrigger>
+    );
+  }
+  return (
+    <Dropdown.Item
+      id={entry.id}
+      textValue={entry.label}
+      variant={entry.danger ? "danger" : "default"}
+      isDisabled={entry.disabled}
+    >
+      {content}
+    </Dropdown.Item>
+  );
+}
 
 // The trigger borrows the ghost icon-button recipe so a bare RAC button still looks like a HeroUI one.
-export function Menu({ label, items, onAction }: { label: string; items: MenuEntry[]; onAction: (id: string) => void }) {
+export function Menu({
+  label,
+  items,
+  onAction,
+  triggerRef,
+}: {
+  label: string;
+  items: MenuEntry[];
+  onAction: (id: string) => void;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
+}) {
+  if (!items.length) return null;
   return (
     <Dropdown>
       <Dropdown.Trigger
+        ref={triggerRef}
         aria-label={label}
-        className={buttonVariants({ variant: "ghost", size: "sm", isIconOnly: true, className: "size-6 min-h-0 min-w-0" })}
+        className={buttonVariants({ variant: "ghost", size: "sm", isIconOnly: true, className: `${HIT} min-h-11 min-w-11 p-0 desk:min-h-7 desk:min-w-7` })}
       >
-        <span aria-hidden>{"\u22ef"}</span>
+        <Ellipsis aria-hidden className="size-4" />
       </Dropdown.Trigger>
       <Dropdown.Popover placement="bottom end">
         <Dropdown.Menu
@@ -98,11 +276,7 @@ export function Menu({ label, items, onAction }: { label: string; items: MenuEnt
           disabledKeys={items.filter((i) => i.disabled).map((i) => i.id)}
           onAction={(key) => onAction(String(key))}
         >
-          {items.map((i) => (
-            <Dropdown.Item key={i.id} id={i.id} textValue={i.label} variant={i.danger ? "danger" : "default"}>
-              {i.label}
-            </Dropdown.Item>
-          ))}
+          <MenuItems items={items} onAction={onAction} />
         </Dropdown.Menu>
       </Dropdown.Popover>
     </Dropdown>

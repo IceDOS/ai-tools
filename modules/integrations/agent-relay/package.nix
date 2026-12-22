@@ -32,7 +32,7 @@ let
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-oTcZzCDxut0RtJDFViDN+VGfUoI0TsFAv9lO/F3qzps=";
+    outputHash = "sha256-x8HgPrEarwYW786EA2Hg/ta3bcVjw3inZqA9b4CD/ow=";
     buildPhase = ''
       runHook preBuild
       export HOME=$TMPDIR

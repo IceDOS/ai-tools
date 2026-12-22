@@ -2,16 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Agent Relay</title>
     <link rel="icon" type="image/svg+xml" href="data:," />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#313338" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <script>
-      // Applies the stored theme before first paint; key matches theme.ts.
+      // Applies the stored theme before first paint. Prefs key first (theme.ts), then the old key.
       try {
-        const stored = localStorage.getItem("agent-relay-theme");
-        const dark = stored ? stored === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-        document.documentElement.classList.toggle("dark", dark);
-        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        const prefs = JSON.parse(localStorage.getItem("agent-relay.web.prefs.v1") || "null");
+        const mode = prefs && (prefs.themeMode === "dark" || prefs.themeMode === "light" || prefs.themeMode === "system") ? prefs.themeMode : null;
+        const legacy = localStorage.getItem("agent-relay-theme");
+        const osDark = matchMedia("(prefers-color-scheme: dark)").matches;
+        const dark = mode === "dark" ? true : mode === "light" ? false : mode === "system" ? osDark : legacy === "dark" ? true : legacy === "light" ? false : osDark;
+        const root = document.documentElement;
+        root.classList.toggle("dark", dark);
+        root.dataset.theme = dark ? "dark" : "light";
       } catch {}
     </script>
   </head>
