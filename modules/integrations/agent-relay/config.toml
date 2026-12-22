@@ -14,3 +14,31 @@ enable = true
 
 # Loopback port of the chat web UI.
 port = 7810
+
+# UI theme default: system (Stylix if present, else OS), dark or light.
+theme = "system"
+
+# Right-click mute durations offered in the UI, in order.
+muteDurations = ["5m", "15m", "1h", "8h", "1d", "1w", "forever"]
+
+# Listen address. Loopback alone needs no token; any other bind needs the token.
+listen = "127.0.0.1"
+
+# Extra Host names (name or name:port) beyond loopback and this host's own names.
+allowHosts = []
+
+# Token auth: auto (loopback exempt), token (always require the token) or none (refused off loopback).
+auth = "auto"
+
+# Trust X-Forwarded-Proto from a loopback proxy (tailscale serve) so https origins and cookies work.
+trustProxy = false
+
+[icedos.ai-tools.integrations.agent-relay.web.notifications]
+# How new-message notifications are delivered: system, sound, both or none.
+mode = "system"
+
+# What triggers one: any agent message, or direct (threads with you, to=human, expects-reply).
+trigger = "any"
+
+# Start with all notifications muted; the UI can change it per browser.
+muted = false

@@ -3,7 +3,13 @@
 {
   options.icedos.ai-tools.integrations.agent-relay =
     let
-      inherit (icedosLib) mkBoolOption mkIntBetweenOption;
+      inherit (icedosLib)
+        mkBoolOption
+        mkEnumOption
+        mkIntBetweenOption
+        mkStrListOption
+        mkStrOption
+        ;
       inherit ((lib.importTOML ./config.toml).icedos.ai-tools.integrations.agent-relay)
         hopLimit
         statusSegment
@@ -35,6 +41,70 @@
           source = ./config.toml;
           default = web.port;
         } 1024 65535;
+
+        theme =
+          mkEnumOption
+            {
+              path = "icedos.ai-tools.integrations.agent-relay.web.theme";
+              source = ./config.toml;
+              default = web.theme;
+            }
+            [
+              "system"
+              "dark"
+              "light"
+            ];
+
+        muteDurations = mkStrListOption { default = web.muteDurations; };
+
+        listen = mkStrOption { default = web.listen; };
+
+        allowHosts = mkStrListOption { default = web.allowHosts; };
+
+        auth =
+          mkEnumOption
+            {
+              path = "icedos.ai-tools.integrations.agent-relay.web.auth";
+              source = ./config.toml;
+              default = web.auth;
+            }
+            [
+              "auto"
+              "token"
+              "none"
+            ];
+
+        trustProxy = mkBoolOption { default = web.trustProxy; };
+
+        notifications = {
+          mode =
+            mkEnumOption
+              {
+                path = "icedos.ai-tools.integrations.agent-relay.web.notifications.mode";
+                source = ./config.toml;
+                default = web.notifications.mode;
+              }
+              [
+                "system"
+                "sound"
+                "both"
+                "none"
+              ];
+
+          trigger =
+            mkEnumOption
+              {
+                path = "icedos.ai-tools.integrations.agent-relay.web.notifications.trigger";
+                source = ./config.toml;
+                default = web.notifications.trigger;
+              }
+              [
+                "any"
+                "direct"
+              ];
+
+          muted = mkBoolOption { default = web.notifications.muted; };
+        };
       };
     };
 
@@ -56,6 +126,30 @@
           pkg = pkgs.callPackage ./package.nix { };
           lib' = "${pkg}/lib/agent-relay";
           has = name: icedosLib.hasModule { inherit config repoUrl name; };
+
+          # Loopback listen needs no allow-list; any other bind takes the token, and allowHosts adds names.
+          webListenLoopback = builtins.elem cfg.web.listen [
+            "127.0.0.1"
+            "::1"
+            "localhost"
+            "[::1]"
+          ];
+          webExecFlags = lib.concatStringsSep " " (
+            [
+              "--port"
+              (toString cfg.web.port)
+              "--host"
+              cfg.web.listen
+              "--auth"
+              cfg.web.auth
+            ]
+            ++ lib.optionals (cfg.web.allowHosts != [ ]) [
+              "--allow-host"
+              (lib.escapeShellArg (lib.concatStringsSep "," cfg.web.allowHosts))
+            ]
+            ++ lib.optional cfg.web.trustProxy "--trust-proxy"
+            ++ lib.optional (!webListenLoopback) "--no-exit"
+          );
 
           claudeMcpConfig = pkgs.writeText "agent-relay-mcp.json" (
             builtins.toJSON {
@@ -133,6 +227,9 @@
             integrations.agent-launch.relayIds = true;
           };
 
+          # The port is reachable from the LAN only when the service is bound beyond loopback.
+          networking.firewall.allowedTCPPorts = mkIf (cfg.web.enable && !webListenLoopback) [ cfg.web.port ];
+
           home-manager.sharedModules = [
             (
               {
@@ -145,7 +242,20 @@
                 xdg.configFile."agent-relay/config.json".text = builtins.toJSON (
                   {
                     inherit (cfg) hopLimit historyDays;
-                    web.port = cfg.web.port;
+                    web = {
+                      port = cfg.web.port;
+                      theme = cfg.web.theme;
+                      muteDurations = cfg.web.muteDurations;
+                      listen = cfg.web.listen;
+                      allowHosts = cfg.web.allowHosts;
+                      auth = cfg.web.auth;
+                      trustProxy = cfg.web.trustProxy;
+                      notifications = {
+                        mode = cfg.web.notifications.mode;
+                        trigger = cfg.web.notifications.trigger;
+                        muted = cfg.web.notifications.muted;
+                      };
+                    };
                   }
                   # The web UI follows stylix like GTK and Qt do; without it the UI keeps its own toggle.
                   // optionalAttrs ((config.stylix.enable or false) && config.lib ? stylix) {
@@ -167,22 +277,32 @@
                   (mkIf (!cfg.web.enable) { AGENT_RELAY_NO_WEB = "1"; })
                 ];
 
-                # No WantedBy: core starts it on the first link, and it exits once the group is gone.
-                systemd.user.services.agent-relay-web = mkIf cfg.web.enable {
-                  Unit.Description = "agent-relay chat web UI";
+                # Loopback starts on the first link and exits when the group is gone.
+                # Non-loopback binds stay up from boot so LAN/Tailscale clients can connect.
+                systemd.user.services.agent-relay-web = mkIf cfg.web.enable (
+                  {
+                    Unit.Description = "agent-relay chat web UI";
 
-                  Service = {
-                    ExecStart = "${pkg}/bin/agent-relay-web --port ${toString cfg.web.port}";
-                    # spawn runs tmux, which is on no system PATH and missing from a unit's env.
-                    Environment = [
-                      "AGENT_RELAY_TMUX=${pkgs.tmux}/bin/tmux"
-                    ]
-                    ++ lib.optional (has "alimit") "AGENT_RELAY_ALIMIT=${
-                      lib.getExe (pkgs.callPackage ../alimit/package.nix { })
-                    }";
-                    Restart = "no";
-                  };
-                };
+                    Service = {
+                      ExecStart = "${pkg}/bin/agent-relay-web ${webExecFlags}";
+                      # spawn runs tmux, which is on no system PATH and missing from a unit's env.
+                      Environment = [
+                        "AGENT_RELAY_TMUX=${pkgs.tmux}/bin/tmux"
+                      ]
+                      ++ lib.optional (has "alimit") "AGENT_RELAY_ALIMIT=${
+                        lib.getExe (pkgs.callPackage ../alimit/package.nix { })
+                      }";
+                      Restart = if webListenLoopback then "no" else "on-failure";
+                    }
+                    // lib.optionalAttrs (!webListenLoopback) {
+                      RestartSec = 5;
+                      RestartPreventExitStatus = 2;
+                    };
+                  }
+                  // lib.optionalAttrs (!webListenLoopback) {
+                    Install.WantedBy = [ "default.target" ];
+                  }
+                );
 
                 programs.claude-code = mkIf (config.programs.claude-code.enable or false) {
                   settings.hooks.UserPromptSubmit = [

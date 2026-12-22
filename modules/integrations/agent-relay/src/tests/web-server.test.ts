@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { HUMAN_ID, Relay, RelayError } from "../core.ts";
-import { WebServer, main, parseOptions, loopbackHost, type WebOptions } from "../web-server.ts";
+import { WebServer, main, parseOptions, loopbackHost, readWebConfig, type WebOptions } from "../web-server.ts";
 import { tmpRelay, tmpRoot } from "./helpers.ts";
 
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
@@ -111,19 +111,55 @@ test("parseOptions reads --host, --allow-host and clamps junk", () => {
   assert.equal(parseOptions(["--no-exit"], {}).exitWhenIdle, false);
 });
 
-test("main refuses a non-loopback bind without --allow-host", async () => {
-  assert.equal(await main(["--host", "0.0.0.0", "--port", String(await freePort())]), 2);
-  // A loopback bind needs no allow-list, so it is allowed to start.
-  const relay = tmpRelay();
-  const port = await freePort();
-  const server = new WebServer({ ...parseOptions(["--port", String(port)], {}), exitWhenIdle: false }, relay.relay);
-  await server.listen();
-  await server.close();
+test("a non-loopback bind with empty allowHosts starts and still requires the token", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { host: "0.0.0.0", allowHosts: [], auth: "auto" });
+  try {
+    const host = `localhost:${run.port}`;
+    const forwarded = { host, "x-forwarded-for": "203.0.113.9" };
+    const noToken = await request(run.port, { path: "/api/health", headers: forwarded });
+    assert.equal(noToken.status, 401, noToken.body);
+    const okay = await request(run.port, {
+      path: "/api/health",
+      headers: { ...forwarded, cookie: `agent_relay_web=${run.server.token()}` },
+    });
+    assert.equal(okay.status, 200, okay.body);
+  } finally {
+    await run.close();
+  }
+});
+
+test("the host and origin guards accept own hostname and interface addresses with and without port", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { auth: "none" });
+  try {
+    const raw = [os.hostname(), ...Object.values(os.networkInterfaces()).flatMap((list) => (list ?? []).map((a) => a.address))];
+    const names = [...new Set(raw.map((a) => a.trim().toLowerCase()).filter(Boolean).map((a) => (a.includes(":") && !a.startsWith("[") ? `[${a}]` : a)))];
+    for (const h of names) {
+      for (const host of [h, `${h}:${run.port}`]) {
+        const r = await request(run.port, { path: "/api/health", headers: { host } });
+        assert.equal(r.status, 200, `${host}: ${r.body}`);
+      }
+      for (const origin of [`http://${h}`, `http://${h}:${run.port}`]) {
+        const r = await request(run.port, {
+          method: "POST",
+          path: "/api/nope",
+          headers: { "content-type": "application/json", origin },
+          body: "{}",
+        });
+        assert.equal(r.status, 404, `${origin}: ${r.status} ${r.body}`);
+      }
+    }
+    const evil = await request(run.port, { path: "/api/health", headers: { host: "evil.example" } });
+    assert.equal(evil.status, 403);
+  } finally {
+    await run.close();
+  }
 });
 
 test("host guard answers only our own names", async () => {
   const { relay } = tmpRelay();
-  const run = await start(relay, { allowHosts: ["chat.example"] });
+  const run = await start(relay, { allowHosts: ["chat.example"], auth: "none" });
   try {
     const evil = await request(run.port, { path: "/api/health", headers: { host: "evil.example" } });
     assert.equal(evil.status, 403);
@@ -398,11 +434,11 @@ function stage(): { home: string; root: string; state: string; dist: string } {
   return { home, root, state, dist };
 }
 
-function child(port: number, s: ReturnType<typeof stage>, extra: string[] = []): { proc: import("node:child_process").ChildProcess; out: () => string } {
+function child(port: number, s: ReturnType<typeof stage>, extra: string[] = [], host = "127.0.0.1"): { proc: import("node:child_process").ChildProcess; out: () => string } {
   const chunks: string[] = [];
   const proc = spawn(
     process.execPath,
-    [ENTRY, "--port", String(port), "--host", "127.0.0.1", "--web-dir", s.dist, "--grace-ms", "300", "--idle-ms", "50", ...extra],
+    [ENTRY, "--port", String(port), "--host", host, "--web-dir", s.dist, "--grace-ms", "300", "--idle-ms", "50", ...extra],
     {
       env: { ...process.env, HOME: s.home, XDG_CONFIG_HOME: path.join(s.home, ".config"), AGENT_RELAY_ROOT: s.root, AGENT_RELAY_STATE: s.state, AGENT_RELAY_NO_WEB: "1" },
       stdio: ["ignore", "pipe", "pipe"],
@@ -434,6 +470,36 @@ async function exited(proc: import("node:child_process").ChildProcess, ms = 6000
     });
   });
 }
+
+test("the entry point starts a non-loopback bind with empty allowHosts and still requires the token", async () => {
+  const s = stage();
+  const port = await freePort();
+  const { proc, out } = child(port, s, ["--auth", "auto", "--no-exit"], "0.0.0.0");
+  const forwarded = { host: `localhost:${port}`, "x-forwarded-for": "203.0.113.9" };
+  try {
+    let status = 0;
+    for (const end = Date.now() + 10_000; Date.now() < end;) {
+      if (proc.exitCode !== null) break;
+      try {
+        status = (await request(port, { path: "/api/health", headers: forwarded })).status;
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    assert.equal(status, 401, out());
+    const token = fs.readFileSync(path.join(s.state, "web-token"), "utf8").trim();
+    const ok = await request(port, {
+      path: "/api/health",
+      headers: { ...forwarded, cookie: `agent_relay_web=${token}` },
+    });
+    assert.equal(ok.status, 200, ok.body);
+  } finally {
+    if (proc.exitCode === null) proc.kill("SIGKILL");
+    await exited(proc, 3000);
+    for (const d of [s.home, s.root, s.state, s.dist]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
 
 test("the server exits after the grace when nothing is attached", async () => {
   const s = stage();
@@ -934,6 +1000,578 @@ test("/api/send passes expectsReply through to the human send", async () => {
     const plain = await post({ group: g.id, to: b.id, text: "no answer needed" });
     assert.equal(plain.status, 200, plain.body);
     assert.equal(relay.pending(b.id).at(-1)?.expectsReply, undefined);
+  } finally {
+    await run.close();
+  }
+});
+
+// ---- S2: config, channel last, token auth ----
+
+function configEnv(web: unknown): { env: NodeJS.ProcessEnv; cleanup: () => void } {
+  const home = tmpDir("relay-web-cfg-home-");
+  if (web !== undefined) {
+    fs.mkdirSync(path.join(home, "agent-relay"), { recursive: true });
+    fs.writeFileSync(path.join(home, "agent-relay", "config.json"), JSON.stringify({ web }));
+  }
+  return { env: { XDG_CONFIG_HOME: home, HOME: home }, cleanup: () => fs.rmSync(home, { recursive: true, force: true }) };
+}
+
+const WEB_DEFAULTS = {
+  theme: "system",
+  muteDurations: ["5m", "15m", "1h", "8h", "1d", "1w", "forever"],
+  notifications: { mode: "system", trigger: "any", muted: false },
+};
+
+test("readWebConfig defaults, validates each field and drops unknown mute tokens", () => {
+  const empty = configEnv(undefined);
+  try {
+    assert.deepEqual(readWebConfig(empty.env), WEB_DEFAULTS);
+  } finally {
+    empty.cleanup();
+  }
+  const good = configEnv({
+    theme: "dark",
+    muteDurations: ["15m", "5m", "2h", "5m"],
+    notifications: { mode: "both", trigger: "direct", muted: true },
+  });
+  try {
+    assert.deepEqual(readWebConfig(good.env), {
+      theme: "dark",
+      muteDurations: ["15m", "5m"],
+      notifications: { mode: "both", trigger: "direct", muted: true },
+    });
+  } finally {
+    good.cleanup();
+  }
+  const bad = configEnv({ theme: "blue", muteDurations: ["2h"], notifications: { mode: "email", trigger: "some", muted: "yes" } });
+  try {
+    assert.deepEqual(readWebConfig(bad.env), WEB_DEFAULTS);
+  } finally {
+    bad.cleanup();
+  }
+  const wrongTypes = configEnv({ theme: 12, muteDurations: "5m", notifications: "nope" });
+  try {
+    assert.deepEqual(readWebConfig(wrongTypes.env), WEB_DEFAULTS);
+  } finally {
+    wrongTypes.cleanup();
+  }
+});
+
+test("GET /api/config serves validated defaults and config.json overrides", async () => {
+  const { relay } = tmpRelay();
+  const saved = { XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, HOME: process.env.HOME };
+  const cfg = configEnv({
+    theme: "light",
+    muteDurations: ["1h", "bogus"],
+    notifications: { mode: "sound", trigger: "direct", muted: true },
+  });
+  process.env.XDG_CONFIG_HOME = String(cfg.env.XDG_CONFIG_HOME);
+  process.env.HOME = String(cfg.env.HOME);
+  const run = await start(relay);
+  try {
+    const r = await request(run.port, { path: "/api/config" });
+    assert.equal(r.status, 200, r.body);
+    assert.deepEqual(JSON.parse(r.body), {
+      theme: "light",
+      muteDurations: ["1h"],
+      notifications: { mode: "sound", trigger: "direct", muted: true },
+    });
+  } finally {
+    await run.close();
+    if (saved.XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = saved.XDG_CONFIG_HOME;
+    if (saved.HOME === undefined) delete process.env.HOME;
+    else process.env.HOME = saved.HOME;
+    cfg.cleanup();
+  }
+});
+
+test("parseOptions reads listen, allowHosts, auth and trustProxy from config.json and flags win", () => {
+  const cfg = configEnv({ listen: "0.0.0.0", allowHosts: ["lan.local", "100.64.0.2:7810"], auth: "token", trustProxy: true });
+  try {
+    const fromConfig = parseOptions([], cfg.env);
+    assert.equal(fromConfig.host, "0.0.0.0");
+    assert.deepEqual(fromConfig.allowHosts, ["lan.local", "100.64.0.2:7810"]);
+    assert.equal(fromConfig.auth, "token");
+    assert.equal(fromConfig.trustProxy, true);
+    const fromFlags = parseOptions(["--host", "127.0.0.1", "--allow-host", "x.test", "--auth", "none", "--trust-proxy=false"], cfg.env);
+    assert.equal(fromFlags.host, "127.0.0.1");
+    assert.deepEqual(fromFlags.allowHosts, ["x.test"]);
+    assert.equal(fromFlags.auth, "none");
+    assert.equal(fromFlags.trustProxy, false);
+  } finally {
+    cfg.cleanup();
+  }
+  const junk = configEnv({ auth: "maybe", listen: 12, allowHosts: "x", trustProxy: "yes" });
+  try {
+    const o = parseOptions([], junk.env);
+    assert.equal(o.host, "127.0.0.1");
+    assert.deepEqual(o.allowHosts, []);
+    assert.equal(o.auth, "auto");
+    assert.equal(o.trustProxy, false);
+  } finally {
+    junk.cleanup();
+  }
+});
+
+test("channels carry the newest message id and ts", async () => {
+  const alive = new Set([process.pid]);
+  const { relay } = tmpRelay(alive);
+  const a = relay.register({ kind: "pi", pid: process.pid, cwd: "/x" });
+  const b = relay.register({ kind: "claude", pid: process.pid, cwd: "/y" });
+  const g = relay.link(a.id, b.id);
+  const run = await start(relay);
+  try {
+    const before = JSON.parse((await request(run.port, { path: "/api/groups" })).body);
+    const ch0 = before.groups.find((x: { id: string }) => x.id === g.id).channels.find((c: { name: string }) => c.name === "all");
+    assert.equal(ch0.last, null);
+
+    const sent = await request(run.port, {
+      method: "POST",
+      path: "/api/send",
+      headers: { "content-type": "application/json", origin: `http://127.0.0.1:${run.port}` },
+      body: JSON.stringify({ group: g.id, to: "all", text: "hi all" }),
+    });
+    assert.equal(sent.status, 200, sent.body);
+    const hist = JSON.parse((await request(run.port, { path: `/api/history?group=${g.id}&channel=all` })).body);
+    const lastMsg = hist.items.filter((i: { type: string }) => i.type === "message").at(-1);
+    assert.ok(lastMsg, JSON.stringify(hist));
+    const after = JSON.parse((await request(run.port, { path: "/api/groups" })).body);
+    const ch1 = after.groups.find((x: { id: string }) => x.id === g.id).channels.find((c: { name: string }) => c.name === "all");
+    assert.equal(ch1.count, 1);
+    assert.deepEqual(ch1.last, { id: lastMsg.id, ts: lastMsg.ts });
+  } finally {
+    await run.close();
+  }
+});
+
+test("thread info carries the last message id even when two messages share a timestamp", async () => {
+  const alive = new Set([process.pid]);
+  const fixed = new Date("2026-01-01T00:00:00.000Z");
+  const { relay } = tmpRelay(alive, () => fixed);
+  const a = relay.register({ kind: "pi", pid: process.pid, cwd: "/x" });
+  const b = relay.register({ kind: "claude", pid: process.pid, cwd: "/y" });
+  const g = relay.link(a.id, b.id);
+  relay.sendHuman(g.id, a.id, "first");
+  const second = relay.sendHuman(g.id, a.id, "second");
+  const run = await start(relay);
+  try {
+    const groups = JSON.parse((await request(run.port, { path: "/api/groups" })).body);
+    const thread = groups.groups.find((x: { id: string }) => x.id === g.id).threads.find((t: { participants: string[]; human: boolean }) => t.human && t.participants.includes(a.id));
+    assert.ok(thread, JSON.stringify(groups.groups));
+    const hist = JSON.parse((await request(run.port, { path: `/api/history?group=${g.id}&dm=${HUMAN_ID},${a.id}` })).body);
+    const msgs = hist.items.filter((i: { type: string }) => i.type === "message");
+    assert.ok(msgs.length >= 2, JSON.stringify(hist));
+    const last = msgs[msgs.length - 1];
+    const prev = msgs[msgs.length - 2];
+    assert.equal(last.id, second.msgs[0].id);
+    assert.equal(last.id, thread.lastId);
+    assert.equal(last.ts, prev.ts, "two DM messages must share one timestamp for this test to prove the marker");
+    assert.equal(thread.last, last.ts);
+  } finally {
+    await run.close();
+  }
+});
+
+test("thread info carries lastId for a two-agent thread the user is in", async () => {
+  const alive = new Set([process.pid]);
+  const fixed = new Date("2026-01-01T00:00:00.000Z");
+  const { relay } = tmpRelay(alive, () => fixed);
+  const a = relay.register({ kind: "pi", pid: process.pid, cwd: "/x" });
+  const b = relay.register({ kind: "claude", pid: process.pid, cwd: "/y" });
+  const g = relay.link(a.id, b.id);
+  relay.sendHuman(g.id, `${a.id},${b.id}`, "first");
+  const second = relay.sendHuman(g.id, `${a.id},${b.id}`, "second");
+  const run = await start(relay);
+  try {
+    const groups = JSON.parse((await request(run.port, { path: "/api/groups" })).body);
+    const thread = groups.groups
+      .find((x: { id: string }) => x.id === g.id)
+      .threads.find((t: { participants: string[]; human: boolean }) => t.human && t.participants.length === 2);
+    assert.ok(thread, JSON.stringify(groups.groups));
+    assert.deepEqual([...thread.participants].sort(), [a.id, b.id].sort());
+    const hist = JSON.parse((await request(run.port, { path: `/api/history?group=${g.id}&dm=${a.id},${b.id}` })).body);
+    const msgs = hist.items.filter((i: { type: string }) => i.type === "message");
+    const last = msgs[msgs.length - 1];
+    assert.equal(msgs.length, 2, JSON.stringify(hist));
+    assert.equal(last.id, second.msgs[0].id);
+    assert.equal(thread.lastId, last.id);
+    assert.equal(thread.last, last.ts);
+    assert.equal(msgs[0].ts, last.ts, "both messages must share one timestamp for this test to prove the marker");
+  } finally {
+    await run.close();
+  }
+});
+
+test("token auth: 401 without the cookie, login sets an HttpOnly Lax cookie, logout clears it", async () => {
+  const { relay } = tmpRelay();
+  const dist = makeDist();
+  const run = await start(relay, { auth: "token", dist: dist.root });
+  try {
+    const denied = await request(run.port, { path: "/api/groups" });
+    assert.equal(denied.status, 401);
+    assert.equal(JSON.parse(denied.body).ok, false);
+    assert.equal((await request(run.port, { path: "/api/config" })).status, 401);
+    // Static shell stays open so the login screen can load.
+    assert.equal((await request(run.port, { path: "/" })).status, 200);
+
+    const tokenFile = path.join(relay.stateDir, "web-token");
+    const token = fs.readFileSync(tokenFile, "utf8").trim();
+    assert.match(token, /^[0-9a-f]{64}$/);
+    assert.equal(fs.statSync(tokenFile).mode & 0o777, 0o600);
+
+    assert.equal((await writeJson(run.port, "/api/login", { token: "0".repeat(64) })).status, 401);
+    assert.equal((await writeJson(run.port, "/api/login", { token: "" })).status, 401);
+
+    const login = await writeJson(run.port, "/api/login", { token });
+    assert.equal(login.status, 200, login.body);
+    const setCookie = String(login.headers["set-cookie"]);
+    assert.match(setCookie, /^agent_relay_web=[0-9a-f]{64};/);
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /SameSite=Lax/);
+    assert.match(setCookie, /Path=\//);
+    assert.ok(!/Secure/.test(setCookie), setCookie);
+    const jar = setCookie.split(";")[0];
+
+    const ok = await request(run.port, { path: "/api/groups", headers: { cookie: jar } });
+    assert.equal(ok.status, 200, ok.body);
+    assert.equal((await request(run.port, { path: "/api/groups", headers: { cookie: "agent_relay_web=deadbeef" } })).status, 401);
+
+    const logout = await request(run.port, {
+      method: "POST",
+      path: "/api/logout",
+      headers: { "content-type": "application/json", origin: `http://127.0.0.1:${run.port}`, cookie: jar },
+    });
+    assert.equal(logout.status, 200, logout.body);
+    assert.match(String(logout.headers["set-cookie"]), /Max-Age=0/);
+  } finally {
+    await run.close();
+    fs.rmSync(dist.root, { recursive: true, force: true });
+    fs.rmSync(dist.outside, { recursive: true, force: true });
+  }
+});
+
+test("login failures are limited per client key, cleared by success and expire after a minute", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { auth: "token", trustProxy: true });
+  const token = run.server.token();
+  const realNow = Date.now;
+  let clock = 1_700_000_000_000;
+  const attempt = (xff: string, candidate: string) =>
+    request(run.port, {
+      method: "POST",
+      path: "/api/login",
+      headers: { "content-type": "application/json", origin: `http://127.0.0.1:${run.port}`, "x-forwarded-for": xff },
+      body: JSON.stringify({ token: candidate }),
+    });
+  try {
+    Date.now = () => clock;
+    const keyA = "203.0.113.1, 198.51.100.7";
+    for (let i = 0; i < 5; i++) {
+      const r = await attempt(keyA, "0".repeat(64));
+      assert.equal(r.status, 401, `failure ${i + 1}: ${r.body}`);
+    }
+    const blocked = await attempt(keyA, "0".repeat(64));
+    assert.equal(blocked.status, 429, blocked.body);
+    assert.deepEqual(JSON.parse(blocked.body), { ok: false, error: "too many attempts" });
+    const retry = Number(blocked.headers["retry-after"]);
+    assert.ok(Number.isInteger(retry) && retry >= 1 && retry <= 60, `Retry-After ${blocked.headers["retry-after"]}`);
+    // A full bucket blocks even the correct token until the window passes.
+    assert.equal((await attempt(keyA, token)).status, 429);
+
+    // Only the first X-Forwarded-For hop is the key: a different first hop is independent.
+    const other = await attempt("203.0.113.2, 198.51.100.7", token);
+    assert.equal(other.status, 200, other.body);
+
+    clock += 60_001;
+    const after = await attempt(keyA, token);
+    assert.equal(after.status, 200, after.body);
+  } finally {
+    Date.now = realNow;
+    await run.close();
+  }
+});
+
+test("login failures use the peer IP when trustProxy is off even if X-Forwarded-For changes", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { auth: "token" });
+  const token = run.server.token();
+  try {
+    for (let i = 0; i < 5; i++) {
+      const r = await request(run.port, {
+        method: "POST",
+        path: "/api/login",
+        headers: { "content-type": "application/json", origin: `http://127.0.0.1:${run.port}`, "x-forwarded-for": `203.0.113.${i + 1}` },
+        body: JSON.stringify({ token: "0".repeat(64) }),
+      });
+      assert.equal(r.status, 401, `failure ${i + 1}: ${r.body}`);
+    }
+    const blocked = await request(run.port, {
+      method: "POST",
+      path: "/api/login",
+      headers: { "content-type": "application/json", origin: `http://127.0.0.1:${run.port}`, "x-forwarded-for": "203.0.113.99" },
+      body: JSON.stringify({ token }),
+    });
+    assert.equal(blocked.status, 429, blocked.body);
+  } finally {
+    await run.close();
+  }
+});
+
+test("the EventSource route is gated by the same token", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { auth: "token" });
+  try {
+    assert.equal((await request(run.port, { path: "/api/events" })).status, 401);
+    const token = run.server.token();
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        { host: "127.0.0.1", port: run.port, path: "/api/events", headers: { cookie: `agent_relay_web=${token}` } },
+        (res) => {
+          res.on("error", () => {});
+          resolve(res.statusCode ?? 0);
+          res.destroy();
+        },
+      );
+      req.on("error", (e) => reject(e));
+      req.end();
+    });
+    assert.equal(status, 200);
+  } finally {
+    await run.close();
+  }
+});
+
+test("auth=auto exempts only loopback peer + loopback Host + no forwarded headers", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { allowHosts: ["chat.example", "other.example:9999"] });
+  const port = run.port;
+  try {
+    assert.equal((await request(port, { path: "/api/health" })).status, 200);
+    assert.equal((await request(port, { path: "/api/health", headers: { host: `localhost:${port}` } })).status, 200);
+    const named = await request(port, { path: "/api/health", headers: { host: `chat.example:${port}` } });
+    assert.equal(named.status, 401, named.body);
+    const forwarded = await request(port, { path: "/api/health", headers: { host: `localhost:${port}`, "x-forwarded-for": "203.0.113.9" } });
+    assert.equal(forwarded.status, 401, forwarded.body);
+    const fwd = await request(port, { path: "/api/health", headers: { host: `localhost:${port}`, forwarded: "for=203.0.113.9" } });
+    assert.equal(fwd.status, 401, fwd.body);
+    // The real token still works through a proxy with a non-loopback Host.
+    const token = run.server.token();
+    const ok = await request(port, {
+      path: "/api/health",
+      headers: { host: `chat.example:${port}`, "x-forwarded-for": "203.0.113.9", cookie: `agent_relay_web=${token}` },
+    });
+    assert.equal(ok.status, 200, ok.body);
+  } finally {
+    await run.close();
+  }
+});
+
+test("an allow-host entry answers as name and name:port, and nothing else", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { allowHosts: ["chat.example"], auth: "none" });
+  try {
+    for (const host of ["chat.example", `chat.example:${run.port}`, `other.test`.replace("other.test", "127.0.0.1") + `:${run.port}`]) {
+      const r = await request(run.port, { path: "/api/health", headers: { host } });
+      assert.equal(r.status, 200, `${host}: ${r.body}`);
+    }
+    assert.equal((await request(run.port, { path: "/api/health", headers: { host: "chat.example:1234" } })).status, 403);
+    assert.equal((await request(run.port, { path: "/api/health", headers: { host: "evil.example" } })).status, 403);
+  } finally {
+    await run.close();
+  }
+});
+
+test("https origins need trustProxy, a loopback peer and X-Forwarded-Proto: https", async () => {
+  const { relay } = tmpRelay();
+  const plain = await start(relay, { auth: "none" });
+  try {
+    const r = await request(plain.port, {
+      method: "POST",
+      path: "/api/nope",
+      headers: { "content-type": "application/json", origin: `https://127.0.0.1:${plain.port}`, "x-forwarded-proto": "https" },
+      body: "{}",
+    });
+    assert.equal(r.status, 403);
+  } finally {
+    await plain.close();
+  }
+  const proxied = await start(relay, { auth: "none", trustProxy: true, allowHosts: ["chat.example"] });
+  try {
+    const https = `https://127.0.0.1:${proxied.port}`;
+    const withProto = await request(proxied.port, {
+      method: "POST",
+      path: "/api/nope",
+      headers: { "content-type": "application/json", origin: https, "x-forwarded-proto": "https" },
+      body: "{}",
+    });
+    assert.equal(withProto.status, 404, withProto.body);
+    const noProto = await request(proxied.port, {
+      method: "POST",
+      path: "/api/nope",
+      headers: { "content-type": "application/json", origin: https },
+      body: "{}",
+    });
+    assert.equal(noProto.status, 403);
+    const httpNamed = await request(proxied.port, {
+      method: "POST",
+      path: "/api/nope",
+      headers: { "content-type": "application/json", origin: `http://chat.example:${proxied.port}` },
+      body: "{}",
+    });
+    assert.equal(httpNamed.status, 404, httpNamed.body);
+    const httpsNamed = await request(proxied.port, {
+      method: "POST",
+      path: "/api/nope",
+      headers: { "content-type": "application/json", origin: `https://chat.example:${proxied.port}`, "x-forwarded-proto": "https" },
+      body: "{}",
+    });
+    assert.equal(httpsNamed.status, 404, httpsNamed.body);
+    // A proxy on 443/80 sends the bare allow-host name as Origin.
+    const bareNamed = await request(proxied.port, {
+      method: "POST",
+      path: "/api/nope",
+      headers: { "content-type": "application/json", origin: "https://chat.example", "x-forwarded-proto": "https" },
+      body: "{}",
+    });
+    assert.equal(bareNamed.status, 404, bareNamed.body);
+    const bareHttp = await request(proxied.port, {
+      method: "POST",
+      path: "/api/nope",
+      headers: { "content-type": "application/json", origin: "http://chat.example" },
+      body: "{}",
+    });
+    assert.equal(bareHttp.status, 404, bareHttp.body);
+  } finally {
+    await proxied.close();
+  }
+});
+
+test("login cookie is Secure only on effective https via a trusted loopback proxy", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { auth: "token", trustProxy: true });
+  try {
+    const token = run.server.token();
+    const https = await request(run.port, {
+      method: "POST",
+      path: "/api/login",
+      headers: {
+        "content-type": "application/json",
+        origin: `https://127.0.0.1:${run.port}`,
+        "x-forwarded-proto": "https",
+        host: `127.0.0.1:${run.port}`,
+      },
+      body: JSON.stringify({ token }),
+    });
+    assert.equal(https.status, 200, https.body);
+    assert.match(String(https.headers["set-cookie"]), /; Secure/);
+    const http = await writeJson(run.port, "/api/login", { token });
+    assert.equal(http.status, 200, http.body);
+    assert.ok(!/; Secure/.test(String(http.headers["set-cookie"])));
+  } finally {
+    await run.close();
+  }
+});
+
+test("auth=none refuses a non-loopback listen", async () => {
+  const { relay } = tmpRelay();
+  const port = await freePort();
+  assert.equal(await main(["--host", "0.0.0.0", "--allow-host", "chat.example", "--auth", "none", "--port", String(port)]), 2);
+  const opts = parseOptions(["--host", "0.0.0.0", "--allow-host", "chat.example", "--auth", "none", "--port", String(port)], {});
+  const server = new WebServer({ ...opts, exitWhenIdle: false }, relay);
+  await assert.rejects(() => server.listen(), /auth=none/);
+});
+
+
+test("an existing web-token with loose permissions is tightened to 0600", async () => {
+  const { relay } = tmpRelay();
+  fs.mkdirSync(relay.stateDir, { recursive: true });
+  const file = path.join(relay.stateDir, "web-token");
+  const token = "a".repeat(64);
+  fs.writeFileSync(file, `${token}\n`);
+  fs.chmodSync(file, 0o644);
+  const run = await start(relay, { auth: "token" });
+  try {
+    assert.equal(run.server.token(), token);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.equal(fs.readFileSync(file, "utf8").trim(), token);
+  } finally {
+    await run.close();
+  }
+});
+
+test("auth=token refuses to listen when web-token cannot be persisted", async () => {
+  const { relay } = tmpRelay();
+  fs.mkdirSync(path.join(relay.stateDir, "web-token"), { recursive: true });
+  const port = await freePort();
+  const errors: string[] = [];
+  const originalWrite = process.stderr.write;
+  (process.stderr as any).write = (chunk: unknown) => (errors.push(String(chunk)), true);
+  let server: WebServer | undefined;
+  try {
+    server = new WebServer({ port, host: "127.0.0.1", allowHosts: [], auth: "token", graceMs: 60_000, idleMs: 50, exitWhenIdle: false }, relay);
+    await assert.rejects(() => server!.listen(), /web-token/);
+    assert.match(errors.join(""), /web-token/);
+    await assert.rejects(() => request(port, { path: "/api/health" }));
+  } finally {
+    (process.stderr as any).write = originalWrite;
+    await server?.close();
+  }
+});
+
+test("auth=none and exempt-only auto still listen when web-token cannot be persisted", async () => {
+  for (const auth of ["none", "auto"] as const) {
+    const { relay } = tmpRelay();
+    fs.mkdirSync(path.join(relay.stateDir, "web-token"), { recursive: true });
+    const run = await start(relay, { auth });
+    try {
+      assert.equal((await request(run.port, { path: "/api/health" })).status, 200);
+    } finally {
+      await run.close();
+    }
+  }
+});
+
+test("loopbackHost accepts bracketed IPv6 listen addresses", () => {
+  assert.equal(loopbackHost("::1"), true);
+  assert.equal(loopbackHost("[::1]"), true);
+  assert.equal(loopbackHost("[::2]"), false);
+  const port = 0;
+  const opts = parseOptions(["--host", "[::1]", "--port", String(port)], {});
+  assert.equal(opts.host, "[::1]");
+  assert.equal(loopbackHost(opts.host), true);
+});
+
+test("an allow-host entry on 443/80 also accepts the bare Host and default-port Origins", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { allowHosts: ["chat.example:443", "plain.example:80"], auth: "none", trustProxy: true });
+  try {
+    for (const host of ["chat.example", "plain.example", "chat.example:443", "plain.example:80"]) {
+      const r = await request(run.port, { path: "/api/health", headers: { host } });
+      assert.equal(r.status, 200, `${host}: ${r.body}`);
+    }
+    const post = (origin: string, forwarded = false) =>
+      request(run.port, {
+        method: "POST",
+        path: "/api/nope",
+        headers: { "content-type": "application/json", origin, ...(forwarded ? { "x-forwarded-proto": "https" } : {}) },
+        body: "{}",
+      });
+    assert.equal((await post("https://chat.example", true)).status, 404);
+    assert.equal((await post("http://chat.example")).status, 404);
+    assert.equal((await post("http://plain.example")).status, 404);
+    assert.equal((await post("https://plain.example", true)).status, 404);
+  } finally {
+    await run.close();
+  }
+});
+
+
+test("bracketed loopback listen host is normalised before binding", async () => {
+  const { relay } = tmpRelay();
+  const run = await start(relay, { host: "[127.0.0.1]", auth: "none" });
+  try {
+    assert.equal((await request(run.port, { path: "/api/health" })).status, 200);
   } finally {
     await run.close();
   }

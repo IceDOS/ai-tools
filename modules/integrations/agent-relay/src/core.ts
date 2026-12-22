@@ -332,6 +332,7 @@ export interface ChatThread {
   human: boolean;
   count: number;
   last: string;
+  lastId: string | null;
 }
 
 export interface Watcher {
@@ -2097,7 +2098,8 @@ export class Relay {
       const messages = lines as HistoryMessage[];
       const human =
         ids.includes(HUMAN_ID) || messages.some((l) => l.from?.id === HUMAN_ID || (l.targets ?? []).includes(HUMAN_ID));
-      out.push({ participants, human, count: lines.length, last: lines[lines.length - 1].ts });
+      const last = lines[lines.length - 1];
+      out.push({ participants, human, count: lines.length, last: last.ts, lastId: String(last.id ?? "") || null });
     }
     return out.sort((x, y) => (y.last ?? "").localeCompare(x.last ?? ""));
   }

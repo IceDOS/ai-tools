@@ -6,6 +6,7 @@ const http = process.getBuiltinModule("node:http") as typeof import("node:http")
 const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 const path = process.getBuiltinModule("node:path") as typeof import("node:path");
 const crypto = process.getBuiltinModule("node:crypto") as typeof import("node:crypto");
+const os = process.getBuiltinModule("node:os") as typeof import("node:os");
 
 // Track A is adding these to core.ts in parallel; everything is feature-detected until they land.
 interface CoreExtras {
@@ -73,11 +74,37 @@ export interface SpawnSeam {
   spawnOptions: (opts?: { configPath?: string; env?: Record<string, string | undefined> }) => { agents: { id: string; label: string }[]; cwd: string };
 }
 
+export type WebTheme = "system" | "dark" | "light";
+export type WebNotifyMode = "system" | "sound" | "both" | "none";
+export type WebNotifyTrigger = "any" | "direct";
+export type WebAuth = "auto" | "token" | "none";
+
+export const MUTE_DURATIONS = ["5m", "15m", "1h", "8h", "1d", "1w", "forever"] as const;
+const THEME_MODES: readonly WebTheme[] = ["system", "dark", "light"];
+const NOTIFY_MODES: readonly WebNotifyMode[] = ["system", "sound", "both", "none"];
+const NOTIFY_TRIGGERS: readonly WebNotifyTrigger[] = ["any", "direct"];
+const AUTH_MODES: readonly WebAuth[] = ["auto", "token", "none"];
+
+export interface WebConfig {
+  theme: WebTheme;
+  muteDurations: string[];
+  notifications: { mode: WebNotifyMode; trigger: WebNotifyTrigger; muted: boolean };
+}
+
+export const WEB_CONFIG_DEFAULTS: WebConfig = {
+  theme: "system",
+  muteDurations: [...MUTE_DURATIONS],
+  notifications: { mode: "system", trigger: "any", muted: false },
+};
+
 export interface WebOptions {
   port: number;
   host: string;
-  // Extra Host names to answer to, for a bind that is not loopback.
+  // Extra Host names (name or name:port) beyond loopback and this host's own names.
   allowHosts: string[];
+  // Auth mode and proxy trust; omitted means auto and no proxy.
+  auth?: WebAuth;
+  trustProxy?: boolean;
   graceMs: number;
   idleMs: number;
   exitWhenIdle: boolean;
@@ -88,8 +115,87 @@ export interface WebOptions {
   spawnOpts?: SpawnOptions;
 }
 
+// Own names: hostname and every interface address (IPv6 bracketed), read per call for DHCP/tailscale changes.
+function localHostNames(): string[] {
+  const names = new Set<string>();
+  const add = (raw: string) => {
+    const name = raw.trim().toLowerCase();
+    if (!name) return;
+    names.add(name.includes(":") && !name.startsWith("[") ? `[${name}]` : name);
+  };
+  add(os.hostname());
+  for (const list of Object.values(os.networkInterfaces())) for (const entry of list ?? []) add(entry.address);
+  return [...names];
+}
+
 export function loopbackHost(host: string): boolean {
-  return host === "127.0.0.1" || host === "::1" || host === "localhost";
+  const h = host.trim().toLowerCase();
+  const bare = h.startsWith("[") && h.endsWith("]") ? h.slice(1, -1) : h;
+  return bare === "127.0.0.1" || bare === "::1" || bare === "localhost";
+}
+
+const AUTH_COOKIE = "agent_relay_web";
+const AUTH_COOKIE_MAX_AGE = 30 * 86_400;
+
+function hostnameOf(host: string): string {
+  const h = host.trim().toLowerCase();
+  if (h.startsWith("[")) {
+    const end = h.indexOf("]");
+    return end > 0 ? h.slice(1, end) : h.slice(1);
+  }
+  const first = h.indexOf(":");
+  if (first < 0) return h;
+  return first === h.lastIndexOf(":") ? h.slice(0, first) : h;
+}
+
+function hasPort(host: string): boolean {
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    return end > 0 && host[end + 1] === ":";
+  }
+  const first = host.indexOf(":");
+  return first >= 0 && first === host.lastIndexOf(":");
+}
+
+function loopbackName(host: string): boolean {
+  const name = hostnameOf(host);
+  return name === "127.0.0.1" || name === "localhost" || name === "::1";
+}
+
+// Accept the bare Host and Origin browsers send when the allow-list entry carries 80/443.
+function defaultPortHost(host: string): string | undefined {
+  const i = host.lastIndexOf(":");
+  if (i < 0) return undefined;
+  const port = host.slice(i + 1);
+  return port === "80" || port === "443" ? host.slice(0, i) : undefined;
+}
+
+function loopbackPeer(req: http.IncomingMessage): boolean {
+  const addr = req.socket.remoteAddress ?? "";
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+// Any proxy header means the request came through something, so the loopback exemption does not apply.
+function forwardedHeader(req: http.IncomingMessage): boolean {
+  for (const key of Object.keys(req.headers)) {
+    if (key === "forwarded" || key.startsWith("x-forwarded-")) return true;
+  }
+  return false;
+}
+
+function cookieValue(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const i = part.indexOf("=");
+    if (i < 0 || part.slice(0, i).trim() !== name) continue;
+    const raw = part.slice(i + 1).trim();
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return undefined;
 }
 
 const CORE_METHODS = [
@@ -113,6 +219,9 @@ const CORE_METHODS = [
 
 const MAX_BODY = 1 << 20;
 const MAX_CLIENTS = 32;
+const LOGIN_WINDOW_MS = 60_000;
+const LOGIN_MAX_FAILURES = 5;
+const MAX_LOGIN_KEYS = 4096;
 const DM_ID_RE = /^[0-9a-f]{5}$/;
 // Spawn is a trust boundary: the agent name and the prompt are bounded here, not only in spawn.ts.
 const AGENT_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
@@ -186,6 +295,40 @@ export function readTheme(env: NodeJS.ProcessEnv = process.env): unknown {
   return isObject(theme) && isObject(theme.colors) ? theme : null;
 }
 
+function pickMode<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+function configWeb(env: NodeJS.ProcessEnv): Record<string, unknown> {
+  const cfg = readUserConfig(env);
+  return isObject(cfg) && isObject(cfg.web) ? cfg.web : {};
+}
+
+// The UI defaults the Nix module writes into config.json. Every field is validated on its own, so one
+// bad value cannot sink the rest; unknown mute tokens are dropped and an empty list falls back to the defaults.
+export function readWebConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
+  const web = configWeb(env);
+  const notif = isObject(web.notifications) ? web.notifications : {};
+  const durations = Array.isArray(web.muteDurations)
+    ? [
+        ...new Set(
+          web.muteDurations.filter(
+            (d): d is string => typeof d === "string" && (MUTE_DURATIONS as readonly string[]).includes(d),
+          ),
+        ),
+      ]
+    : [];
+  return {
+    theme: pickMode(web.theme, THEME_MODES, "system"),
+    muteDurations: durations.length ? durations : [...MUTE_DURATIONS],
+    notifications: {
+      mode: pickMode(notif.mode, NOTIFY_MODES, "system"),
+      trigger: pickMode(notif.trigger, NOTIFY_TRIGGERS, "any"),
+      muted: typeof notif.muted === "boolean" ? notif.muted : false,
+    },
+  };
+}
+
 function configuredPort(env: NodeJS.ProcessEnv): number {
   const fromEnv = Number(env.AGENT_RELAY_WEB_PORT);
   if (Number.isInteger(fromEnv) && fromEnv > 0) return fromEnv;
@@ -198,13 +341,32 @@ function configuredPort(env: NodeJS.ProcessEnv): number {
 }
 
 export function parseOptions(argv: string[], env: NodeJS.ProcessEnv = process.env): WebOptions {
+  const web = configWeb(env);
   const port = Number(arg(argv, "port") ?? configuredPort(env));
   const grace = Number(arg(argv, "grace-ms") ?? env.AGENT_RELAY_WEB_GRACE_MS ?? 60_000);
   const idle = Number(arg(argv, "idle-ms") ?? 5_000);
+  const hostArg = arg(argv, "host");
+  const host = hostArg ?? (typeof web.listen === "string" && web.listen.trim() ? web.listen.trim() : "127.0.0.1");
+  const allowArg = arg(argv, "allow-host");
+  const allowHosts =
+    allowArg !== undefined
+      ? allowArg.split(",").map((s) => s.trim()).filter(Boolean)
+      : Array.isArray(web.allowHosts)
+        ? web.allowHosts
+            .filter((s): s is string => typeof s === "string")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+  const authRaw = (arg(argv, "auth") ?? (typeof web.auth === "string" ? web.auth : "")).toLowerCase();
+  const auth = pickMode(authRaw, AUTH_MODES, "auto");
+  const trustArg = arg(argv, "trust-proxy");
+  const trustProxy = trustArg === undefined ? web.trustProxy === true : !["false", "0", "no"].includes(trustArg.toLowerCase());
   return {
     port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 7810,
-    host: arg(argv, "host") ?? "127.0.0.1",
-    allowHosts: (arg(argv, "allow-host") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    host,
+    allowHosts,
+    auth,
+    trustProxy,
     graceMs: Number.isInteger(grace) && grace >= 0 ? grace : 60_000,
     idleMs: Number.isInteger(idle) && idle >= 50 ? idle : 5_000,
     exitWhenIdle: (arg(argv, "no-exit") ?? env.AGENT_RELAY_WEB_EXIT) !== "0" && !argv.includes("--no-exit"),
@@ -307,6 +469,8 @@ export class WebServer {
   private rev = 0;
   private idleSince = 0;
   private closing = false;
+  private tokenValue?: string;
+  private readonly loginFailures = new Map<string, number[]>();
 
   constructor(opts: WebOptions, relay: Relay = new Relay()) {
     this.opts = opts;
@@ -408,11 +572,16 @@ export class WebServer {
         explicit: explicitGroup(meta),
         emptySince: meta.emptySince ?? null,
         members,
-        // Message count per channel, so the UI can tell unread from its own last-seen count.
-        channels: this.channels(g.id).map((c) => ({
-          ...c,
-          count: this.relay.history(g.id, { channel: c.name, limit: 1000 }).filter((l) => "text" in l).length,
-        })),
+        // Message count and newest message per channel, so the UI can tell unread without relying on counts.
+        channels: this.channels(g.id).map((c) => {
+          const lines = this.relay.history(g.id, { channel: c.name, limit: 1000 }).filter((l) => "text" in l);
+          const last = lines[lines.length - 1];
+          return {
+            ...c,
+            count: lines.length,
+            last: last ? { id: String(last.id ?? ""), ts: typeof last.ts === "string" ? last.ts : "" } : null,
+          };
+        }),
         // DMs are global now, so a group lists only threads one of its own agents is in.
         threads: this.threads(g.id).filter((t) => t.participants.some((id) => g.members.includes(id))),
         gone: gone
@@ -620,11 +789,20 @@ export class WebServer {
   }
 
   private allowedHosts(): string[] {
-    const names = new Set([`127.0.0.1:${this.opts.port}`, `localhost:${this.opts.port}`, `[::1]:${this.opts.port}`]);
-    // A non-loopback bind must name each Host it answers to; the guard never widens to any Host.
+    const port = this.opts.port;
+    const names = new Set<string>();
+    for (const h of ["127.0.0.1", "localhost", "[::1]", ...localHostNames()]) {
+      names.add(h);
+      names.add(`${h}:${port}`);
+    }
+    // Extra names for DNS the local interfaces cannot see (tailnet DNS, a proxy).
     for (const raw of this.opts.allowHosts) {
-      const name = raw.toLowerCase();
-      names.add(name.includes(":") && !name.startsWith("[") ? name : `${name}:${this.opts.port}`);
+      const name = raw.toLowerCase().trim();
+      if (!name) continue;
+      names.add(name);
+      if (!hasPort(name)) names.add(`${name}:${port}`);
+      const bare = defaultPortHost(name);
+      if (bare) names.add(bare);
     }
     return [...names];
   }
@@ -637,14 +815,175 @@ export class WebServer {
   private sameOrigin(req: http.IncomingMessage): boolean {
     const origin = req.headers.origin;
     if (!origin) return true;
-    return this.allowedOrigins().includes(origin.toLowerCase());
+    return this.allowedOrigins(req).includes(origin.toLowerCase());
   }
 
-  // Scheme, host and port all have to match: another loopback port is another origin.
-  private allowedOrigins(): string[] {
-    const hosts = ["127.0.0.1", "localhost", "[::1]"];
-    if (!loopbackHost(this.opts.host)) hosts.push(this.opts.host.includes(":") ? `[${this.opts.host}]` : this.opts.host);
-    return hosts.map((h) => `http://${h}:${this.opts.port}`);
+  // Scheme, host and port all have to match: another loopback port is another origin. https origins are
+  // trusted only behind a trusted proxy on loopback that forwarded X-Forwarded-Proto: https.
+  private allowedOrigins(req?: http.IncomingMessage): string[] {
+    const port = this.opts.port;
+    const hosts: string[] = ["127.0.0.1", "localhost", "[::1]"].map((h) => `${h}:${port}`);
+    for (const h of localHostNames()) hosts.push(h, `${h}:${port}`);
+    if (!loopbackHost(this.opts.host)) {
+      const h = this.opts.host.includes(":") && !this.opts.host.startsWith("[") ? `[${this.opts.host}]` : this.opts.host;
+      hosts.push(`${h}:${port}`);
+    }
+    for (const raw of this.opts.allowHosts) {
+      const name = raw.toLowerCase().trim();
+      if (!name) continue;
+      hosts.push(hasPort(name) ? name : `${name}:${port}`);
+      // A reverse proxy on 443/80 sends the bare name as Origin (tailscale serve); accept both forms.
+      if (!hasPort(name)) hosts.push(name);
+      else {
+        const bare = defaultPortHost(name);
+        if (bare) hosts.push(bare);
+      }
+    }
+    const origins = hosts.map((h) => `http://${h}`);
+    if (req && this.isHttps(req)) origins.push(...hosts.map((h) => `https://${h}`));
+    return origins;
+  }
+
+  // ---- token auth ----
+
+  private authMode(): WebAuth {
+    return this.opts.auth ?? "auto";
+  }
+
+  // The scheme the browser used: https only when a trusted loopback proxy said so.
+  private isHttps(req: http.IncomingMessage): boolean {
+    if (this.opts.trustProxy !== true || !loopbackPeer(req)) return false;
+    const raw = req.headers["x-forwarded-proto"];
+    const first = Array.isArray(raw) ? raw[0] : raw ?? "";
+    return String(first).split(",")[0].trim().toLowerCase() === "https";
+  }
+
+  // 32 random bytes in <stateDir>/web-token, 0600; the token the user hands to their phone.
+  token(): string {
+    if (this.tokenValue) return this.tokenValue;
+    const file = path.join(this.relay.stateDir, "web-token");
+    let raw = "";
+    try {
+      raw = fs.readFileSync(file, "utf8").trim();
+    } catch {}
+    if (/^[0-9a-f]{64}$/.test(raw)) {
+      try {
+        if ((fs.statSync(file).mode & 0o777) !== 0o600) fs.chmodSync(file, 0o600);
+      } catch (err) {
+        throw new Error(`cannot secure web-token ${file}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      this.tokenValue = raw;
+      return raw;
+    }
+    const token = crypto.randomBytes(32).toString("hex");
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(file, `${token}\n`, { mode: 0o600 });
+      fs.chmodSync(file, 0o600);
+    } catch (err) {
+      throw new Error(`cannot persist web-token ${file}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.tokenValue = token;
+    return token;
+  }
+
+  private tokenMatches(candidate: string): boolean {
+    const expected = Buffer.from(this.token(), "utf8");
+    const got = Buffer.from(candidate.trim(), "utf8");
+    if (!expected.length || expected.length !== got.length) return false;
+    return crypto.timingSafeEqual(expected, got);
+  }
+
+  private hasAuthCookie(req: http.IncomingMessage): boolean {
+    const value = cookieValue(req.headers.cookie, AUTH_COOKIE);
+    return !!value && this.tokenMatches(value);
+  }
+
+  // No token needed on loopback only when the Host is loopback too and nothing was forwarded: a LAN
+  // client spoofing Host or a proxy adding X-Forwarded-* cannot ride the user's own exemption.
+  private exempt(req: http.IncomingMessage): boolean {
+    return loopbackPeer(req) && loopbackName(req.headers.host ?? "") && !forwardedHeader(req);
+  }
+
+  private authorized(req: http.IncomingMessage): boolean {
+    const mode = this.authMode();
+    if (mode === "none") return true;
+    if (mode === "auto" && this.exempt(req)) return true;
+    return this.hasAuthCookie(req);
+  }
+
+  private loginKey(req: http.IncomingMessage): string {
+    const peer = req.socket.remoteAddress ?? "";
+    if (this.opts.trustProxy === true && loopbackPeer(req)) {
+      const raw = req.headers["x-forwarded-for"];
+      const first = (Array.isArray(raw) ? raw[0] : raw ?? "").split(",")[0]?.trim();
+      if (first) return first;
+    }
+    return peer || "unknown";
+  }
+
+  private pruneLoginFailures(now: number): void {
+    const cutoff = now - LOGIN_WINDOW_MS;
+    for (const [key, times] of this.loginFailures) {
+      const live = times.filter((ts) => ts > cutoff);
+      if (live.length) this.loginFailures.set(key, live);
+      else this.loginFailures.delete(key);
+    }
+  }
+
+  private recordLoginFailure(key: string, now: number): void {
+    const times = this.loginFailures.get(key);
+    if (times) {
+      times.push(now);
+      return;
+    }
+    if (this.loginFailures.size >= MAX_LOGIN_KEYS) {
+      const oldest = this.loginFailures.keys().next().value;
+      if (oldest !== undefined) this.loginFailures.delete(oldest);
+    }
+    this.loginFailures.set(key, [now]);
+  }
+
+  private login(req: http.IncomingMessage, res: http.ServerResponse, body: Record<string, unknown>): void {
+    const now = Date.now();
+    const key = this.loginKey(req);
+    this.pruneLoginFailures(now);
+    const failures = this.loginFailures.get(key);
+    if (failures && failures.length >= LOGIN_MAX_FAILURES) {
+      const retryAfter = Math.max(1, Math.ceil((failures[0] + LOGIN_WINDOW_MS - now) / 1000));
+      res.setHeader("retry-after", String(retryAfter));
+      this.json(res, 429, { ok: false, error: "too many attempts" });
+      return;
+    }
+    const token = typeof body.token === "string" ? body.token : "";
+    if (!token || !this.tokenMatches(token)) {
+      this.recordLoginFailure(key, now);
+      throw new HttpError(401, "invalid token");
+    }
+    this.loginFailures.delete(key);
+    const cookie = [
+      `${AUTH_COOKIE}=${this.token()}`,
+      "Path=/",
+      "HttpOnly",
+      "SameSite=Lax",
+      `Max-Age=${AUTH_COOKIE_MAX_AGE}`,
+      ...(this.isHttps(req) ? ["Secure"] : []),
+    ].join("; ");
+    res.setHeader("set-cookie", cookie);
+    this.json(res, 200, { ok: true });
+  }
+
+  private logout(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const cookie = [
+      `${AUTH_COOKIE}=`,
+      "Path=/",
+      "HttpOnly",
+      "SameSite=Lax",
+      "Max-Age=0",
+      ...(this.isHttps(req) ? ["Secure"] : []),
+    ].join("; ");
+    res.setHeader("set-cookie", cookie);
+    this.json(res, 200, { ok: true });
   }
 
   async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -657,7 +996,12 @@ export class WebServer {
         if (!this.sameOrigin(req)) throw new HttpError(403, "cross-origin write refused");
         if (!req.headers.origin && !this.jsonBody(req)) throw new HttpError(415, "writes need content-type: application/json");
       }
+      // The login route is the one API that must answer before a cookie exists; logout only clears one.
+      if (req.method === "POST" && p === "/api/login") return this.login(req, res, await this.body(req));
+      if (req.method === "POST" && p === "/api/logout") return this.logout(req, res);
+      if (!this.authorized(req)) throw new HttpError(401, "login required");
       if (req.method === "GET" && p === "/api/health") return this.json(res, 200, { ok: true, ...this.serverInfo() });
+      if (req.method === "GET" && p === "/api/config") return this.json(res, 200, readWebConfig());
       if (req.method === "GET" && p === "/api/groups") return this.json(res, 200, this.groupsPayload());
       if (req.method === "GET" && p === "/api/theme") return this.json(res, 200, { theme: readTheme() });
       if (req.method === "POST" && p === "/api/groups") return this.json(res, 200, this.createGroup(await this.body(req)));
@@ -994,7 +1338,31 @@ export class WebServer {
       .map((g) => g.id);
   }
 
+  private tokenRequired(): boolean {
+    const mode = this.authMode();
+    if (mode === "none") return false;
+    if (mode === "token") return true;
+    // auto on loopback with no allowed non-loopback Host and no proxy is exemption-only.
+    if (!loopbackHost(this.opts.host) || this.opts.trustProxy === true) return true;
+    return this.opts.allowHosts.some((raw) => {
+      const name = raw.toLowerCase().trim();
+      return !!name && !loopbackName(name);
+    });
+  }
+
   async listen(): Promise<void> {
+    if (this.authMode() === "none" && !loopbackHost(this.opts.host)) {
+      throw new Error(`--auth=none refuses a non-loopback --host ${this.opts.host}`);
+    }
+    const needToken = this.tokenRequired();
+    if (needToken) {
+      try {
+        this.token();
+      } catch (err) {
+        process.stderr.write(`agent-relay-web: refusing to listen: ${err instanceof Error ? err.message : String(err)}\n`);
+        throw err;
+      }
+    }
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch((err) => {
         process.stderr.write(`agent-relay-web: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
@@ -1005,8 +1373,15 @@ export class WebServer {
     });
     await new Promise<void>((resolve, reject) => {
       this.server!.once("error", reject);
-      this.server!.listen(this.opts.port, this.opts.host, resolve);
+      const host = this.opts.host.startsWith("[") && this.opts.host.endsWith("]") ? this.opts.host.slice(1, -1) : this.opts.host;
+      this.server!.listen(this.opts.port, host, resolve);
     });
+    // In exempt-only/none modes a token is still handy if writable, but never required to listen.
+    if (!needToken) {
+      try {
+        this.token();
+      } catch {}
+    }
     this.watchDirs();
     if (this.opts.exitWhenIdle) {
       this.idleSince = Date.now();
@@ -1044,9 +1419,9 @@ export class WebServer {
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const opts = parseOptions(argv);
-  // Binding elsewhere is opt-in: the Host guard only answers the names it is given.
-  if (!loopbackHost(opts.host) && !opts.allowHosts.length) {
-    process.stderr.write(`agent-relay-web: refusing --host ${opts.host} without --allow-host=<name[,name]>\n`);
+  // No auth on a non-loopback bind would expose the relay to the whole network.
+  if (opts.auth === "none" && !loopbackHost(opts.host)) {
+    process.stderr.write(`agent-relay-web: refusing --auth=none on a non-loopback --host ${opts.host}\n`);
     return 2;
   }
   const server = new WebServer(opts);
