@@ -166,7 +166,9 @@
             mkdir -p $out
             cp ${./statusline.py} $out/statusline.py
             cp ${../lib/terminal-title/terminal_title.py} $out/terminal_title.py
-            ${lib.optionalString (pkgs ? agent-title) "cp ${pkgs.agent-title}/lib/agent-title/agent_title.py $out/agent_title.py"}
+            ${lib.optionalString (
+              pkgs ? agent-title
+            ) "cp ${pkgs.agent-title}/lib/agent-title/agent_title.py $out/agent_title.py"}
             cp ${../lib/terminal-title/tool_state.py} $out/tool_state.py
             cp ${./tool_timer.py} $out/tool_timer.py
           '';

@@ -2,8 +2,7 @@
 
 let
   inherit (icedosLib) mkBoolOption mkStrListOption mkStrOption;
-  titleDefaults =
-    (lib.importTOML ./config.toml).icedos.ai-tools.agents.freebuff.terminal-title;
+  titleDefaults = (lib.importTOML ./config.toml).icedos.ai-tools.agents.freebuff.terminal-title;
 in
 {
   options.icedos.ai-tools.agents.freebuff = {
