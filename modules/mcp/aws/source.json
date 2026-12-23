@@ -1,12 +1,12 @@
 {
   "proxy": {
-    "version": "2.0.1",
-    "rev": "cf9bb794b937ff905c9e854847cf1d8a9d87bca7",
-    "hash": "sha256-ekKj4kRvzgi/wlazZ82cRMsVP8TqWOpvcT28ykFPqHk="
+    "version": "2.0.3",
+    "rev": "8f7e4e866a630cbc539ced3c299e60683cc495ad",
+    "hash": "sha256-kbXisiuw24wMF2EXPeAWLKno3vfFmIn+B3WhRgxm8tQ="
   },
   "toolkit": {
-    "version": "0-unstable-2026-12-21",
-    "rev": "926b7356d4d79374f583fa3415092c36ae60da11",
-    "hash": "sha256-kaDOaU5Q4RRUwqtzjGgpFClzo8mtePVQDMVyjEnJfJA="
+    "version": "0-unstable-2026-12-23",
+    "rev": "f9690fd57a34bd67f03950a49351a84fbedef9d7",
+    "hash": "sha256-mL2yk0hYE6AkVgWfHsN7ruwY2tJNeyh3TMMOKtsAFTE="
   }
 }
