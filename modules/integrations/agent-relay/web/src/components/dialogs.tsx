@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Check, Copy } from "@gravity-ui/icons";
 import {
   AlertDialog,
   Button,
@@ -6,7 +7,6 @@ import {
   FieldError,
   Form,
   Input,
-  InputGroup,
   Label,
   ListBox,
   ListBoxItem,
@@ -433,14 +433,21 @@ export function CopyField({ text, label }: { text: string; label?: string }) {
           {label}
         </Typography>
       )}
-      <InputGroup className="w-full">
-        <InputGroup.Input value={text} readOnly aria-label={label ?? "text to copy"} className="truncate font-mono" />
-        <InputGroup.Suffix>
-          <Button size="sm" variant="secondary" className={TOUCH} onPress={() => void copy()} aria-label={`Copy ${text}`}>
-            {copied ? "Copied" : "Copy"}
-          </Button>
-        </InputGroup.Suffix>
-      </InputGroup>
+      <div className="flex items-center gap-1 rounded-lg border border-separator bg-surface-secondary pl-3">
+        <Typography type="body-sm" className="min-w-0 flex-1 select-all truncate font-mono" title={text}>
+          {text}
+        </Typography>
+        <Button
+          isIconOnly
+          size="sm"
+          variant="ghost"
+          className="size-11 min-h-11 min-w-11 shrink-0 desk:size-8 desk:min-h-8 desk:min-w-8"
+          onPress={() => void copy()}
+          aria-label={copied ? "Copied" : `Copy ${label ?? text}`}
+        >
+          {copied ? <Check /> : <Copy />}
+        </Button>
+      </div>
     </div>
   );
 }
