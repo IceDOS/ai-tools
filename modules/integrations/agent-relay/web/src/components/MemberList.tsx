@@ -188,7 +188,7 @@ export default function MemberList({
     return (
       <div
         key={member.id}
-        className={`flex min-h-11 items-start gap-2 rounded-md px-2 py-1.5 desk:min-h-8 ${muted ? "text-[var(--muted)]" : ""}`}
+        className={`flex min-h-11 items-center gap-2 rounded-md px-2 py-1.5 desk:min-h-8 ${muted ? "text-[var(--muted)]" : ""}`}
         {...rowHandlers(member)}
       >
         <div className="min-w-0 flex-1">
@@ -212,10 +212,15 @@ export default function MemberList({
               </span>
             )}
           </div>
-          <Typography className="block truncate text-xs leading-4 text-[var(--muted)]" title={member.cwd ?? undefined}>
+          {/* pl-10 = sm avatar (32px) + gap-2, so the line starts under the name */}
+          <Typography className="block truncate pl-10 text-xs leading-4 text-[var(--muted)]" title={member.cwd ?? undefined}>
             {detail}
           </Typography>
-          {member.alive && attaches[member.id] && <CopyField text={attaches[member.id]} label="attach" />}
+          {member.alive && attaches[member.id] && (
+            <div className="pl-10">
+              <CopyField text={attaches[member.id]} label="attach" />
+            </div>
+          )}
         </div>
         <Button
           ref={(el) => {
