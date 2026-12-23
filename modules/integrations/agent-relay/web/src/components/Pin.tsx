@@ -266,7 +266,8 @@ export function Menu({
       <Dropdown.Trigger
         ref={triggerRef}
         aria-label={label}
-        className={buttonVariants({ variant: "ghost", size: "sm", isIconOnly: true, className: `${HIT} min-h-11 min-w-11 p-0 desk:min-h-7 desk:min-w-7` })}
+        // dropdown__trigger sets display:block, which drops the button's flex centering.
+        className={buttonVariants({ variant: "ghost", size: "sm", isIconOnly: true, className: `inline-flex size-11 shrink-0 items-center justify-center p-0 ${HIT} desk:size-7` })}
       >
         <Ellipsis aria-hidden className="size-4" />
       </Dropdown.Trigger>
