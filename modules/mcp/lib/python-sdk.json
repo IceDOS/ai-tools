@@ -10,13 +10,13 @@
     "hash": "sha256-ckErPSSRtgKH7Q0mGxl+OxuIQhKiBUklzEhqjz2Hg3I="
   },
   "mcp-types": {
-    "version": "2.4.0",
-    "url": "https://files.pythonhosted.org/packages/b5/05/be50b2e8ee105ed4b414db224b3c27dff371275c4f8c403def8ddefb7b40/mcp_types-2.4.0-py3-none-any.whl",
-    "hash": "sha256-0VBqkDLW+U+zt62vAM1jMV58c+fBmkO7sfImNNr0jH0="
+    "version": "2.4.1",
+    "url": "https://files.pythonhosted.org/packages/ed/d4/f2a4bf200fc0511a73e198e621ff197f4a851df90f4b9bc1d4afa5beb6ae/mcp_types-2.4.1-py3-none-any.whl",
+    "hash": "sha256-fea6WO5USKVgnnt4eByEvqkNbb9iTq7g9i/xrci+jzo="
   },
   "mcp": {
-    "version": "2.4.0",
-    "url": "https://files.pythonhosted.org/packages/46/42/90d1c636f34f05596c35acbc32065f0858de7d4aa266a73c4048e15fbff3/mcp-2.4.0-py3-none-any.whl",
-    "hash": "sha256-F+rrlA0fjjebn9GK9iHzPPyvxpKKF7KL/lEoXFhWWHU="
+    "version": "2.4.1",
+    "url": "https://files.pythonhosted.org/packages/d5/76/065b985741857b145f8b3bec92548f39ae1781d52f58e21c583c5a34ca46/mcp-2.4.1-py3-none-any.whl",
+    "hash": "sha256-Fy0LTsqexHc2PWZIJ5LU+U//7UDWOYNAO/TtnRefBoE="
   }
 }
