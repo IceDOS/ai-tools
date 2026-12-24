@@ -5,8 +5,8 @@
     "hash": "sha256-kbXisiuw24wMF2EXPeAWLKno3vfFmIn+B3WhRgxm8tQ="
   },
   "toolkit": {
-    "version": "0-unstable-2026-12-23",
-    "rev": "f9690fd57a34bd67f03950a49351a84fbedef9d7",
-    "hash": "sha256-mL2yk0hYE6AkVgWfHsN7ruwY2tJNeyh3TMMOKtsAFTE="
+    "version": "0-unstable-2026-12-24",
+    "rev": "a643d1ad933cf1e8b9e995c6ce7596820a26d848",
+    "hash": "sha256-HfT6FRYpZCHd781XV4Zdvupw99Xu+drT8OMNsT8XAnU="
   }
 }
