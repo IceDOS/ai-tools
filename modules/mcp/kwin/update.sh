@@ -15,7 +15,7 @@ CORE="${ICEDOS_CORE:-$REPO_ROOT/.icedos-core}"
 . "$CORE/lib/update-lib.sh"
 
 PIN="$SCRIPT_DIR/source.json"
-REPO="isac322/kwin-mcp"
+REPO="isac322/agent-kwin"
 
 main() {
   banner "kwin-mcp updater"
