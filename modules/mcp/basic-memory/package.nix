@@ -13,6 +13,13 @@ let
 
     # basic-memory pins an exact FastMCP release; update.sh follows that pin.
     extraOverrides = final: prev: {
+      # nixpkgs bumped flit-core to 4.2.0; mdformat-frontmatter 2.0.10 caps build-system at <4.
+      mdformat-frontmatter = prev.mdformat-frontmatter.overridePythonAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace pyproject.toml --replace-fail 'flit_core >=2,<4' 'flit_core >=2'
+        '';
+      });
+
       # CVE-2026-119716 has no upstream fix; the patch escapes the [...] segments it injects through.
       pybars3 = prev.pybars3.overridePythonAttrs (old: {
         patches = (old.patches or [ ]) ++ [ ./pybars3-escape-path-segments.patch ];
