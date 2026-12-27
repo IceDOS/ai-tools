@@ -5,4 +5,4 @@ windows), stores a time series, and reports burn rate (%/min·hour·day) plus
 projected exhaustion vs. window reset.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

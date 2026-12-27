@@ -1,6 +1,6 @@
 [project]
 name = "alimit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Track Claude usage limits (5h session + weekly) and burn rate."
 requires-python = ">=3.10"
 dependencies = []
