@@ -9,6 +9,7 @@ let
   # Temporary: proxy 2.x needs fastmcp 4; drop once NixOS/nixpkgs#563493 lands.
   # Each bump applies only while nixpkgs is older, so a newer nixpkgs is never downgraded.
   nixpkgsFastmcp = pkgs.python3Packages.fastmcp.version;
+  nixpkgsOtelApi = pkgs.python3Packages.opentelemetry-api.version;
   bump =
     prev: name: version: owner: repo: tag: hash: extra:
     if lib.versionOlder prev.${name}.version version then
@@ -60,6 +61,15 @@ let
           "v0.66b2"
           "sha256-HGFhu+OcdFIYtrsv7ChGovLimaG+a1WM6rUtB+kxOUo="
           none;
+      # fastapi 0.162 tests pull in otlp-proto-http (missing 1.45.2 deps) and logfire (<1.45).
+      fastapi =
+        if lib.versionOlder nixpkgsOtelApi "1.45.2" then
+          prev.fastapi.overridePythonAttrs {
+            doCheck = false;
+            nativeCheckInputs = [ ];
+          }
+        else
+          prev.fastapi;
       py-key-value-aio =
         bump prev "py-key-value-aio" "0.4.6" "strawgate" "py-key-value" "0.4.6"
           "sha256-R++5cuFjr5HYZhzzYwE4PZNI2ZUmzZ8JHzSfJNqLQk4="
