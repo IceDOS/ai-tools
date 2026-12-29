@@ -96,7 +96,8 @@ stdenvNoCC.mkDerivation {
     export AGENT_RELAY_STATE=$(mktemp -d)
     export AGENT_RELAY_ROOT=$(mktemp -d)
     export AGENT_RELAY_NO_WEB=1
-    bun test tests/
+    # A rebuild runs many builds at once; bun's 5s default fails sync tests on a starved CPU.
+    bun test --timeout 120000 tests/
     python3 tests/test_agy_pty.py
     runHook postCheck
   '';
