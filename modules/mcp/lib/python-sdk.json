@@ -1,13 +1,13 @@
 {
   "httpcore2": {
-    "version": "2.18.3",
-    "url": "https://files.pythonhosted.org/packages/c5/20/f1cade0faad08b4936dc1aa66b0d3b1525a7d8370b5348ff79367c274f32/httpcore2-2.18.3-py3-none-any.whl",
-    "hash": "sha256-yVTNpCzF/CuLp8ERETW+efBjYns7MuccOZwbSLHU28c="
+    "version": "2.18.4",
+    "url": "https://files.pythonhosted.org/packages/86/b8/0cc4999437049af13d0e41c74d4ba1e5aa43bae7ae8f3cc0897b9bdd21fa/httpcore2-2.18.4-py3-none-any.whl",
+    "hash": "sha256-6flAhRQ64ZSADCvAJ4pL6eMTyrOSTuRWRx8/0FFFzE4="
   },
   "httpx2": {
-    "version": "2.18.3",
-    "url": "https://files.pythonhosted.org/packages/72/40/042b447f677650e3296a3740bc7419209c7159d931c9ad033b8f98158e60/httpx2-2.18.3-py3-none-any.whl",
-    "hash": "sha256-jqXzproaDWrQ8W1N6YCkZem97skoDXwHBImoPggobGQ="
+    "version": "2.18.4",
+    "url": "https://files.pythonhosted.org/packages/10/41/186d361f3384ed64a0c7c915e0568ecfbe98e63d6494f62a912b4038f572/httpx2-2.18.4-py3-none-any.whl",
+    "hash": "sha256-SSfCRWfIVKDcizb9+tDBEhRdIBtkcdpV4DO7EqGn9ok="
   },
   "mcp-types": {
     "version": "2.4.1",
