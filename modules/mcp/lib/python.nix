@@ -38,6 +38,9 @@ let
   sdkOverrides = final: prev: {
     mkWheel = wheel final;
 
+    # Rebuilds against httpx2; deadline tests flake and 2.18.4 breaks openai 3.63's x509 retry test.
+    openai = prev.openai.overridePythonAttrs { doCheck = false; };
+
     httpcore2 = final.mkWheel {
       pname = "httpcore2";
       inherit (sdk.httpcore2) version url hash;

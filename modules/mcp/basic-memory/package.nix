@@ -93,9 +93,6 @@ let
         doCheck = false;
       });
 
-      # Rebuilds against python.nix's httpx2; 5s deadline tests flake under parallel load.
-      openai = prev.openai.overridePythonAttrs { doCheck = false; };
-
       # Not in nixpkgs; imported as redis_fastapi by the API app.
       fastapi-redis-sdk = final.mkWheel {
         pname = "fastapi-redis-sdk";
