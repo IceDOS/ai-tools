@@ -32,9 +32,32 @@
           ...
         }:
 
+        let
+          # mcp_1 now stores an issuer field that fastmcp 3.4.7's storage snapshot predates.
+          staleTest = "test_storage_data_structure";
+          upstream = pkgs.python3Packages.fastmcp;
+          fixed = upstream.version != "3.4.7" || lib.elem staleTest upstream.disabledTests;
+          mcp-nixos =
+            lib.warnIf fixed
+              "nixos-mcp: nixpkgs has fastmcp ${upstream.version}; drop the fastmcp test override in modules/mcp/nixos/icedos.nix"
+              (
+                if fixed then
+                  pkgs.mcp-nixos
+                else
+                  pkgs.mcp-nixos.override {
+                    python3Packages = pkgs.python3Packages.overrideScope (
+                      _: prev: {
+                        fastmcp = prev.fastmcp.overridePythonAttrs (old: {
+                          disabledTests = old.disabledTests ++ [ staleTest ];
+                        });
+                      }
+                    );
+                  }
+              );
+        in
         {
-          environment.systemPackages = [ pkgs.mcp-nixos ];
-          icedos.ai-tools.mcp.servers.nixos.command = lib.getExe pkgs.mcp-nixos;
+          environment.systemPackages = [ mcp-nixos ];
+          icedos.ai-tools.mcp.servers.nixos.command = lib.getExe mcp-nixos;
           icedos.ai-tools.mcp.gateway.modes.nixos =
             lib.mkDefault config.icedos.ai-tools.mcp.nixos.gatewayMode;
           icedos.ai-tools.skills.pool = lib.mapAttrs (
