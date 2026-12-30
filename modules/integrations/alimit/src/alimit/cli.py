@@ -679,7 +679,7 @@ def _tag_account(tag: str) -> str:
     return name if dot and agent in config.MULTI_PROVIDER_AGENTS else tag
 
 
-def _record_payload(con, agent: str, payload, now: int) -> None:
+def _record_payload(con, agent: str, payload, now: int, source: str = "statusline") -> None:
     """Store the usage windows an agent's status line payload carries."""
     from . import providers
 
@@ -706,7 +706,7 @@ def _record_payload(con, agent: str, payload, now: int) -> None:
         print(f"alimit: ignoring {agent} payload for account {quota_account!r}: "
               f"tagged {dropped[0]!r}", file=sys.stderr)
     if stored:
-        store.record(con, now, stored, "statusline")
+        store.record(con, now, stored, source)
 
 
 # Agents whose status line payload alimit reads; each bar shows its own provider by default.
@@ -743,7 +743,8 @@ def cmd_bar(args) -> int:
 
 def cmd_record(args) -> int:
     now = _now_ms()
-    _record_payload(store.connect(), args.agent, _read_payload(), now)
+    # Only fresh quota fetches are piped here, so a drop is a real credit, not an idle redraw.
+    _record_payload(store.connect(), args.agent, _read_payload(), now, source="poll")
     return 0
 
 
@@ -816,7 +817,7 @@ def build_parser() -> argparse.ArgumentParser:
     br = sub.add_parser("bar", help="just the usage table, for agents without a status line payload")
     br.add_argument("--provider", action="append", help=PROVIDER_HELP)
 
-    rc = sub.add_parser("record", help="store the usage windows in a status line payload on stdin")
+    rc = sub.add_parser("record", help="store freshly fetched usage windows, as a status line payload on stdin")
     rc.add_argument("agent", choices=PAYLOAD_AGENTS)
 
     pl = sub.add_parser("poll", help="fetch every provider's usage once (rate-limit safe), then alert")

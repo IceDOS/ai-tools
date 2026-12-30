@@ -516,3 +516,22 @@ class TestRecordPayload(unittest.TestCase):
             os.environ.pop("AI_ACCOUNT_TAGS", None)
             cli._record_payload(self.con, "antigravity", self.payload, self.now)
         self.assertEqual(store.windows_present(self.con), ["antigravity/gemini-5h"])
+
+    def test_record_accepts_weekly_credit_with_same_reset(self):
+        def payload(remaining):
+            return {"quota": {"gemini-weekly": {
+                "remaining_fraction": remaining, "reset_time": "2027-01-20T10:00:00Z",
+            }}}
+
+        minute = 60_000
+        with mock.patch.dict(os.environ, {"AI_ACCOUNT_TAGS": "antigravity=default"}), \
+             mock.patch.object(cli.store, "connect", return_value=self.con):
+            cli._record_payload(self.con, "antigravity", payload(0.30), self.now)
+            with mock.patch.object(cli, "_read_payload", return_value=payload(0.86)), \
+                 mock.patch.object(cli, "_now_ms", return_value=self.now + minute):
+                cli.main(["record", "antigravity"])
+            # an idle session redraws the numbers from before the credit
+            cli._record_payload(self.con, "antigravity", payload(0.30), self.now + 2 * minute)
+            cli._record_payload(self.con, "antigravity", payload(0.31), self.now + 3 * minute)
+        [r] = cli.collect(self.con, self.now + 3 * minute)
+        self.assertAlmostEqual(r.util, 14.0)
