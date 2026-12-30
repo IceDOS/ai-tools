@@ -50,10 +50,10 @@ class TestToolTimerHook(unittest.TestCase):
             },
         )
 
-    def test_pre_tool_use_records_the_call_and_asks(self):
+    def test_pre_tool_use_records_the_call_without_a_decision(self):
         code, out = self.start()
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out), {"decision": "ask"})
+        self.assertEqual(json.loads(out), {})
         self.assertEqual(
             tool_state.load("c1"),
             {"tool": "run_command", "start_ts": BASE, "id": "toolu_01", "step": 19, "pid": os.getppid()},
@@ -77,7 +77,7 @@ class TestToolTimerHook(unittest.TestCase):
             "toolSummary": json.dumps("Fetch status"),
         }
         code, out = self.pre(args=args)
-        self.assertEqual((code, json.loads(out)), (0, {"decision": "ask"}))
+        self.assertEqual((code, json.loads(out)), (0, {}))
         record = tool_state.load("c1")
         self.assertEqual(record["detail"], "Fetch status")
         raw = self.state_dir.joinpath("tools/c1.json").read_text()
@@ -132,11 +132,11 @@ class TestToolTimerHook(unittest.TestCase):
         self.pre(args={"CommandLine": json.dumps("true"), "toolSummary": json.dumps("x" * 100)})
         self.assertEqual(len(tool_state.load("c1")["detail"]), 80)
 
-    def test_detail_build_failure_still_asks_and_records(self):
+    def test_detail_build_failure_still_answers_and_records(self):
         with mock.patch("tool_state.detail_for", side_effect=RuntimeError("boom")):
             code, out = self.pre(args={"CommandLine": json.dumps("true"),
                                        "toolSummary": json.dumps("Fetch status")})
-        self.assertEqual((code, json.loads(out)), (0, {"decision": "ask"}))
+        self.assertEqual((code, json.loads(out)), (0, {}))
         record = tool_state.load("c1")
         self.assertEqual(record["tool"], "run_command")
         self.assertNotIn("detail", record)
@@ -201,7 +201,7 @@ class TestToolTimerHook(unittest.TestCase):
 
     def test_a_payload_that_is_not_json_still_answers(self):
         code, out = self.run_hook("PreToolUse", "not json")
-        self.assertEqual((code, json.loads(out)), (0, {"decision": "ask"}))
+        self.assertEqual((code, json.loads(out)), (0, {}))
         self.assertFalse(self.state_dir.joinpath("tools").exists())
 
     def test_the_model_call_events_keep_the_call(self):

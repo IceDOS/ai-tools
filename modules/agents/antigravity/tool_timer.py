@@ -13,10 +13,6 @@ if _LIB.is_dir() and str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 import tool_state
 
-# agy blocks a tool call unless PreToolUse answers with a decision; "ask" is its own permission
-# flow (prompt the user, honouring the always-allow cache). An empty answer denies the call.
-DECISION = {"decision": "ask"}
-
 # Live agy tool names/keys (verified against 1.5.29). Older names stay as fallbacks.
 DESCRIBED = {"run_command": "toolSummary"}
 FILES = {"read_file": "Path", "write_file": "Path", "edit_file": "Path"}
@@ -93,13 +89,12 @@ def main(argv):
             )
         except Exception:
             pass
-        print(json.dumps(DECISION))
-        return 0
     if event == "PostToolUse":
         # PostToolUse clears by id; Stop clears unless a NO_TOOL_CALL turn still runs background tools.
         tool_state.clear(conversation, call.get("id"))
     if event == "Stop" and (payload.get("fullyIdle") is True or payload.get("terminationReason") != "NO_TOOL_CALL"):
         tool_state.clear(conversation)
+    # No decision leaves agy's own permission flow alone; "ask" would force a prompt headless runs deny.
     print("{}")
     return 0
 

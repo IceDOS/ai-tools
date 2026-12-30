@@ -18,7 +18,7 @@ if _LIB.is_dir() and str(_LIB) not in sys.path:
 import tool_state
 
 ALIMIT = os.environ.get("ANTIGRAVITY_ALIMIT", "alimit")
-CACHE_DIR = Path.home() / ".gemini/antigravity-cli/cache"
+CACHE_DIR = tool_state.gemini_dir() / "antigravity-cli/cache"
 QUOTA_CACHE = CACHE_DIR / "quota_cache.json"
 QUOTA_LOCK = CACHE_DIR / "quota_fetch.lock"
 
@@ -32,19 +32,16 @@ def session_account():
 
 
 def fetch_quota(agy_bin=None):
-    if os.environ.get("ANTIGRAVITY_QUOTA_FETCH"):
-        return 0
     agy = agy_bin or find_agy_bin()
     if not agy:
         return 1
     account = session_account()
     env = dict(os.environ)
-    env["ANTIGRAVITY_QUOTA_FETCH"] = "1"
     if os.environ.get("AI_ACCOUNT"):
         env["AI_ACCOUNT_ANTIGRAVITY"] = account
     try:
         proc = subprocess.run(
-            [agy, "--output-format", "json", "--settings", '{"statusLine":{"type":"none"}}', "-p", "/quota"],
+            [agy, "usage", "--json"],
             capture_output=True, text=True, timeout=15, env=env, check=False,
         )
         if proc.returncode != 0 or not proc.stdout.strip():
@@ -97,8 +94,6 @@ def fetch_quota(agy_bin=None):
 
 
 def maybe_refresh_quota(payload):
-    if os.environ.get("ANTIGRAVITY_QUOTA_FETCH"):
-        return
     now = time.time()
     account = session_account()
     cached = None

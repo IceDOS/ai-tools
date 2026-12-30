@@ -126,6 +126,7 @@ class TestStatuslineQuota(unittest.TestCase):
                 self.assertEqual(code, 0)
 
                 agy_call = next(call for call in calls if call[0][0] == "mock_agy")
+                self.assertEqual(agy_call[0], ["mock_agy", "usage", "--json"])
                 if pin:
                     self.assertEqual(agy_call[1]["env"]["AI_ACCOUNT_ANTIGRAVITY"], "work")
                 else:

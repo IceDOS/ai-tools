@@ -122,7 +122,6 @@ class AgyHookAdapter:
 
     @classmethod
     def system_message_response(cls, text: str) -> dict:
-        # agy 1.5.6 drops the whole hook result if systemMessage carries any metadata.
         return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
 
     @classmethod

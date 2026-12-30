@@ -200,8 +200,7 @@
 
           # agy loads hooks.json from a plugin root and merges its hooks with the user's own
           # ~/.config/gemini/hooks.json, which agent-relay owns. The hook records the tool call
-          # that is running, so the title's ticker can time it, and answers the
-          # PreToolUse decision agy requires to keep its own permission flow.
+          # that is running, so the title's ticker can time it.
           toolTimerHook = event: [
             {
               type = "command";
@@ -254,14 +253,7 @@
             } $out/hooks.json
           '';
 
-          # agy hardcodes $HOME/.gemini, so agy_home.py runs it with HOME at a symlink farm
-          # of ~ whose .gemini is ~/.local/share/gemini; ai-accounts' mirror.py builds the farm.
-          agyHomeLauncher = pkgs.runCommand "antigravity-home-launcher" { } ''
-            mkdir -p $out
-            cp ${./agy_home.py} $out/agy_home.py
-            cp -r ${../../integrations/ai-accounts/src/ai_accounts} $out/ai_accounts
-          '';
-
+          # agy.sh points agy at ~/.local/share/gemini instead of ~/.gemini.
           agyPkg = pkgs.symlinkJoin {
             pname = "antigravity-cli";
             inherit (pkgs.antigravity-cli) version;
@@ -269,8 +261,8 @@
             nativeBuildInputs = [ pkgs.makeWrapper ];
             postBuild = ''
               rm $out/bin/agy
-              makeWrapper ${pkgs.python3}/bin/python3 $out/bin/agy \
-                --add-flags "-E ${agyHomeLauncher}/agy_home.py ${pkgs.antigravity-cli}/bin/agy"
+              makeWrapper ${pkgs.runtimeShell} $out/bin/agy \
+                --add-flags "${./agy.sh} ${pkgs.antigravity-cli}/bin/agy"
             '';
             meta.mainProgram = "agy";
           };
@@ -291,7 +283,7 @@
           rlm = import ./plugins/rlm/package.nix {
             inherit pkgs lib;
             cfg = rlmCfg;
-            agy = "${pkgs.antigravity-cli}/bin/agy";
+            agy = "${agyPkg}/bin/agy";
           };
           rlmDataDir = "$HOME/.local/share/gemini/antigravity-cli/plugin_data/rlm";
 
@@ -469,7 +461,7 @@
                     SHARE_GEMINI="${config.home.homeDirectory}/.local/share/gemini"
                     CONFIG_GEMINI="${config.home.homeDirectory}/.config/gemini"
 
-                    # 1. Move ~/.gemini to ~/.local/share/gemini; the agy launcher points its own home's .gemini there.
+                    # 1. Move ~/.gemini to ~/.local/share/gemini, where the agy launcher points agy.
                     if [ -L "$GEMINI" ]; then
                       # The old layout's link; agy sessions started before the launcher still use it.
                       if [ "$(readlink "$GEMINI")" = "$SHARE_GEMINI" ]; then
@@ -488,6 +480,12 @@
                       fi
                     fi
                     [ -e "$SHARE_GEMINI" ] || run mkdir -p "$SHARE_GEMINI"
+
+                    # Drop the old launcher's symlink farm; saved conversations still name paths under its .gemini link.
+                    FARM="${config.home.homeDirectory}/.local/state/icedos/antigravity/home"
+                    if [ -d "$FARM" ] && ! ${pkgs.procps}/bin/pgrep -r R,S,D,T -x agy >/dev/null 2>&1; then
+                      run find "$FARM" -mindepth 1 -maxdepth 1 -type l ! -name .gemini -delete
+                    fi
 
                     # 2. Move ~/.local/share/gemini/config to ~/.config/gemini and symlink ~/.local/share/gemini/config -> ~/.config/gemini
                     if [ -d "$SHARE_GEMINI/config" ] && [ ! -L "$SHARE_GEMINI/config" ]; then

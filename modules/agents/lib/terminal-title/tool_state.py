@@ -103,6 +103,11 @@ CHILD_SCAN = 1.0
 CHILD_TAIL = 1024
 
 
+def gemini_dir():
+    """agy's data dir, as its launcher (antigravity/agy.sh) set it."""
+    return Path(os.environ.get("ICEDOS_GEMINI_DIR") or Path.home() / ".gemini")
+
+
 def rlm_data_dir():
     value = os.environ.get(RLM_DATA_ENV)
     return Path(value) if value else None
