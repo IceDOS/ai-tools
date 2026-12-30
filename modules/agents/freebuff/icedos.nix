@@ -26,7 +26,12 @@ in
         }:
 
         let
-          freebuff = pkgs.callPackage ./package.nix { };
+          llmAgents = config.icedos.ai-tools.llm-agents.agents;
+          freebuff =
+            if llmAgents == "all" || lib.elem "freebuff" llmAgents then
+              pkgs.freebuff
+            else
+              pkgs.callPackage ./package.nix { };
           titleCfg = config.icedos.ai-tools.agents.freebuff.terminal-title;
 
           # title_proxy.py imports the shared title modules, so they share one directory.

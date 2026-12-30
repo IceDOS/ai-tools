@@ -26,3 +26,9 @@
 # server (rea = "per-agent") and covers servers you add to mcp.servers yourself.
 # Servers added straight to home-manager programs.mcp.servers are not routed.
 [icedos.ai-tools.mcp.gateway.modes]
+
+# Agents whose package comes from github:numtide/llm-agents.nix, which often has a release before nixpkgs.
+# The flake input exists only while the list is not empty.
+[icedos.ai-tools.llm-agents]
+# "all" for every enabled agent, or a list of "claude-code", "antigravity", "opencode", "pi-agent", "freebuff".
+agents = []

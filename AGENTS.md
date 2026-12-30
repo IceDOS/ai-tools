@@ -67,6 +67,10 @@ shared Nix helpers) and `integrations` (agent-launch, ai-accounts, alimit, code-
   `lib.mkIf (has ...)` inside one `agents.pool` attrset (a shallow `//` across agents drops all but
   the last). `icedos.ai-tools.agents.views.<agent>.skills` (internal read-only) exposes the computed
   list of view skill names for agent modules to link per entry.
+- `icedos.ai-tools.llm-agents.agents` — agents (`claude-code`, `antigravity`, `opencode`, `pi-agent`, `freebuff`), or
+  `"all"` for every enabled one, whose package comes from `github:numtide/llm-agents.nix`; default `[]`, and the `llm-agents` input exists only while it is not empty.
+  `modules/default/llm-agents.nix` overlays them under the nixpkgs names and fixes their shape: agy keeps `agy` as its
+  process name, and pi is built for Node with the `pi-monorepo` layout, since the pi patches cannot edit a Bun binary.
 - State ledgers: pi-agent tracks `.icedos-settings-paths.json` (drops removed settings paths) and
   `.icedos-packages.json` (uninstalls removed npm packages `--offline`); opencode tracks
   `.icedos-npm-plugins.json` (prunes removed npm cache dirs). User-added entries are never touched,

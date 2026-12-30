@@ -1,4 +1,9 @@
-{ icedosLib, lib, ... }:
+{
+  cfg,
+  icedosLib,
+  lib,
+  ...
+}:
 
 let
   agents = [
@@ -11,7 +16,7 @@ in
 {
   options.icedos.ai-tools =
     let
-      inherit (icedosLib) mkAttrsOfOption mkStrListOption;
+      inherit (icedosLib) mkAttrsOfOption mkEitherOption mkStrListOption;
 
       defaults = (lib.importTOML ./config.toml).icedos.ai-tools;
     in
@@ -58,6 +63,12 @@ in
         };
       };
 
+      # Agents whose package comes from github:numtide/llm-agents.nix instead of nixpkgs or this repo;
+      # "all" covers every enabled one.
+      llm-agents.agents = mkEitherOption { default = defaults.llm-agents.agents; } (lib.types.enum [
+        "all"
+      ]) (lib.types.listOf (lib.types.enum (agents ++ [ "freebuff" ])));
+
       # The MCP gateway and the servers it can route.
       mcp = {
         # MCP servers every agent loads: name = programs.mcp.servers entry. An entry
@@ -99,9 +110,18 @@ in
       };
     };
 
+  # Only pulled in when an agent uses it.
+  inputs = lib.optionalAttrs (cfg.ai-tools.llm-agents.agents != [ ]) {
+    llm-agents = {
+      url = "github:numtide/llm-agents.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
   outputs.nixosModules =
-    { ... }:
-    [
+    { inputs, ... }:
+    lib.optional (inputs ? llm-agents) (import ./llm-agents.nix { inherit (inputs) llm-agents; })
+    ++ [
       (
         {
           config,
