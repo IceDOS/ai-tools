@@ -1,4 +1,5 @@
 import { RELAY_PREFIX, Relay, ancestors, formatMessage, pidAlive, type Message, type SessionRecord } from "./core.ts";
+import { agyApi } from "./agy-api.ts";
 
 const net = process.getBuiltinModule("node:net") as typeof import("node:net");
 
@@ -8,14 +9,20 @@ export interface PtyStatus {
   idle: boolean;
   dirty: boolean;
   silentMs?: number;
+  // agy's own OSC 7501 state; absent until it reports one.
+  state?: string;
 }
 // The pty answers whether agy is quiet, because a turn can end without its Stop hook.
 export interface Pty {
   paste: Paste;
   status: () => Promise<PtyStatus>;
+  // agy's own API; undefined when it cannot be reached, and then the paste is the way in.
+  send?: (rec: SessionRecord) => ((text: string) => Promise<boolean>) | undefined;
 }
 
-// A turn whose Stop hook never ran (abort, crash, hook timeout) leaves busy set.
+// The turn is over, even when its Stop hook never ran (Esc runs none on 1.6.2).
+const ENDED = new Set(["idle", "done", "error"]);
+// Without such a state the silence decides. A turn whose Stop hook never ran (abort, crash, hook timeout) leaves busy set.
 // Past this age the hook is no longer trusted alone, but a long build can leave it stale while agy works.
 export const BUSY_SETTLE_MS = 60_000;
 // Measured on agy 1.5.6 (run2/run3): a paste into a busy agy aborts its turn, and a working turn
@@ -53,26 +60,38 @@ export function makeDeliver(
     }
     const pending = agent.pendingIds as string[] | undefined;
     if (pending?.length && !aged(agent.pendingAt, PENDING_LEASE_MS, now())) return false;
-    if (agent.busy) {
-      // A PreInvocation fires on every model step, so a fresh busy flag means a live turn: never paste.
-      if (!aged(agent.busyAt, BUSY_SETTLE_MS, now())) return false;
-      // Old hook state proves nothing (a long tool call writes nothing), so the pty decides at any age.
-      const st = await pty.status().catch(() => undefined);
-      if ((st?.silentMs ?? 0) < PTY_QUIET_MS) return false;
-      relay.updateAgent(id, { busy: false, busyAt: now().getTime() });
-    }
-    // agy must be back at its prompt before the batch can become a new user turn.
     const st = await pty.status().catch(() => undefined);
-    if ((st?.silentMs ?? 0) < PROMPT_QUIET_MS) return false;
+    const silent = st?.silentMs ?? 0;
+    const ended = ENDED.has(st?.state ?? "");
+    // A live turn takes its mail from the PreInvocation hook, before the next model step.
+    if (agent.busy && !ended && !aged(agent.busyAt, BUSY_SETTLE_MS, now())) return false;
     const batch = relay.pending(id);
     if (!batch.some((b) => b.id === m.id)) return false;
     const text =
       batch.length > 1
         ? `${RELAY_PREFIX.trim()} agent-relay, batch of ${batch.length} while you were busy, newest last]\n\n${batch.map(formatMessage).join("\n\n")}`
         : formatMessage(m);
-    if ((await pty.paste(text)) !== "ok") return false;
+    const send = pty.send?.(rec);
+    let sent = false;
+    if (send) {
+      // The hook runs before send returns and cannot see this text, so tell it what is on its way.
+      relay.updateAgent(id, { wakeIds: batch.map((b) => b.id), wakeAt: now().getTime() });
+      sent = await send(text);
+      if (!sent) relay.updateAgent(id, { wakeIds: [] });
+    }
+    if (!sent) {
+      // agy must be back at its prompt before a paste can become a new user turn.
+      // "blocked" is an open dialog, which would take the paste as its answer.
+      if (silent < PROMPT_QUIET_MS || st?.state === "blocked") return false;
+      if (agent.busy) {
+        // "working" also covers background tasks, so it needs a long silence.
+        if (!ended && silent < PTY_QUIET_MS) return false;
+        relay.updateAgent(id, { busy: false, busyAt: now().getTime() });
+      }
+      if ((await pty.paste(text)) !== "ok") return false;
+    }
     const seen = batch.map((b) => ({ ...b, text: "" }));
-    // The paste took time, so read the list fresh: a hook may have changed it meanwhile.
+    // The delivery took time, so read the list fresh: a hook may have changed it meanwhile.
     const prev = (relay.get(id)?.agent?.awaitingRead as Message[] | undefined) ?? [];
     // Delivered here, read once the next Stop proves the turn that saw them ended.
     relay.updateAgent(id, { busy: true, busyAt: now().getTime(), awaitingRead: [...prev, ...seen] });
@@ -107,6 +126,7 @@ export function parsePtyStatus(raw: string): PtyStatus | undefined {
     idle: r.idle === true,
     dirty: r.dirty === true,
     silentMs: typeof r.silentMs === "number" && Number.isFinite(r.silentMs) ? r.silentMs : undefined,
+    state: typeof r.state === "string" ? r.state : undefined,
   };
 }
 
@@ -130,7 +150,7 @@ async function main(agyPid: number, sockPath: string): Promise<void> {
     await new Promise((r) => setTimeout(r, 1000));
     rec = findAgy(relay, agyPid);
   }
-  const pty = socketPty(sockPath);
+  const pty: Pty = { ...socketPty(sockPath), send: agyApi(process.env.ANTIGRAVITY_SERVER_CSRF_TOKEN) };
   let id = rec.id;
   relay.updateAgent(id, { watcher: process.pid });
   let watcher = relay.watch(id, makeDeliver(relay, id, pty), 1000);

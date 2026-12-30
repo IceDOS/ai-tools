@@ -132,6 +132,18 @@ class InputStateTest(unittest.TestCase):
         s.agy(b"\x1b[?2004l")
         self.assertFalse(s.bracketed)
 
+    def test_state_follows_agy_reports_split_across_reads(self):
+        s = agy_pty.InputState()
+        self.assertIsNone(s.state)
+        s.agy(b"\x1b]7501;state=working:app=antigravity:msg=eA==\x07")
+        self.assertEqual(s.state, "working")
+        s.agy(b"x\x1b]7501;state=bloc")
+        self.assertEqual(s.state, "working")
+        s.agy(b"ked:kind=permission\x07")
+        self.assertEqual(s.state, "blocked")
+        s.agy(b"\x1b]7501;state=working\x07 \x1b]7501;state=idle\x1b\\")
+        self.assertEqual(s.state, "idle")
+
     def test_encode_paste(self):
         self.assertEqual(agy_pty.encode_paste("a\nb", True), b"\x1b[200~a\nb\x1b[201~")
         self.assertEqual(agy_pty.encode_paste("a\n  b\n", False), b"a b")
@@ -176,6 +188,19 @@ class ProxyTest(unittest.TestCase):
             self.assertTrue(data.endswith(b"\n"))
             self.assertEqual(glob.glob(os.path.join(d, "agent-relay", "pty", "*")), [])
 
+    def test_each_launch_gives_agy_its_own_api_token(self):
+        agy = 'import os, sys; open(sys.argv[1], "w").write(os.environ["ANTIGRAVITY_SERVER_CSRF_TOKEN"])'
+        tokens = set()
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as d:
+                out = os.path.join(d, "out")
+                env = {**os.environ, "XDG_RUNTIME_DIR": d, "ANTIGRAVITY_SERVER_CSRF_TOKEN": "outer"}
+                env.pop("AGENT_RELAY_AGY_WATCH", None)
+                subprocess.run([sys.executable, SCRIPT, sys.executable, "-c", agy, out], stdin=subprocess.DEVNULL, env=env, timeout=10)
+                with open(out) as f:
+                    tokens.add(f.read())
+        self.assertEqual(len(tokens - {"outer", ""}), 2)
+
     def test_plain_paste_collapses_newlines(self):
         with tempfile.TemporaryDirectory() as d:
             p, out, sock = self.start(d, False)
@@ -191,7 +216,9 @@ class ProxyTest(unittest.TestCase):
             p.stdin.flush()
             self.assertTrue(wait_for(lambda: json.loads(request(sock, {"status": True}))["dirty"]))
             self.assertTrue(wait_for(lambda: json.loads(request(sock, {"status": True}))["idle"], timeout=6))
-            self.assertIn("silentMs", json.loads(request(sock, {"status": True})))
+            status = json.loads(request(sock, {"status": True}))
+            self.assertIn("silentMs", status)
+            self.assertIsNone(status["state"])
 
     def test_draft_blocks_paste(self):
         with tempfile.TemporaryDirectory() as d:

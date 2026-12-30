@@ -12,6 +12,7 @@ import sys
 import termios
 import time
 import tty
+import uuid
 
 PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
 BP_ON, BP_OFF = b"\x1b[?2004h", b"\x1b[?2004l"
@@ -20,6 +21,9 @@ ENTER_DELAY = 0.15
 # this instant"; callers that need real certainty read silentMs and pick their own threshold.
 IDLE_SECONDS = 2.0
 # Under TERM=tmux-256color agy re-sends "\e[?2004h\e[>4;2m" every 2.1s while idle; mode toggles alone are not activity.
+# agy reports its state here when AGY_CLI_OSC7501=on; the terminator keeps a split read from cutting the word.
+STATE = re.compile(rb"\x1b\]7501;state=([a-z]+)[:;\x07\x1b]")
+TAIL = 64
 MODES_ONLY = re.compile(rb"(?:\x1b\[[?>][0-9;]*[hlm])+")
 
 
@@ -27,6 +31,7 @@ class InputState:
     def __init__(self):
         self.draft = 0
         self.bracketed = False
+        self.state = None
         self.last_output = time.monotonic()
         self._tail = b""
 
@@ -66,7 +71,9 @@ class InputState:
         on, off = buf.rfind(BP_ON), buf.rfind(BP_OFF)
         if on != -1 or off != -1:
             self.bracketed = on > off
-        self._tail = buf[-(len(BP_ON) - 1):]
+        if states := STATE.findall(buf):
+            self.state = states[-1].decode()
+        self._tail = buf[-TAIL:]
 
 
 def encode_paste(text: str, bracketed: bool) -> bytes:
@@ -125,7 +132,8 @@ def handle(conn: socket.socket, state: InputState, master: int, out: int) -> Non
         req = json.loads(conn.makefile("rb").readline() or b"{}")
         if isinstance(req, dict) and req.get("status"):
             # No paste can be in flight here: handle() runs inside the single select loop.
-            conn.sendall(json.dumps({"idle": state.idle(), "dirty": state.dirty, "silentMs": state.silent_ms()}).encode() + b"\n")
+            reply = {"idle": state.idle(), "dirty": state.dirty, "silentMs": state.silent_ms(), "state": state.state}
+            conn.sendall(json.dumps(reply).encode() + b"\n")
             return
         text = req.get("paste") if isinstance(req, dict) else None
         if not isinstance(text, str) or not text:
@@ -153,9 +161,12 @@ def main(argv: list[str]) -> int:
     stdin, stdout = sys.stdin.fileno(), sys.stdout.fileno()
     is_tty = os.isatty(stdin)
 
+    # agy's loopback API takes this token; the watcher inherits it. Env, not argv: /proc shows argv to every user.
+    os.environ["ANTIGRAVITY_SERVER_CSRF_TOKEN"] = str(uuid.uuid4())
     pid, master = pty.fork()
     if pid == 0:
         try:
+            os.environ["AGY_CLI_OSC7501"] = "on"
             os.execvp(argv[0], argv)
         finally:
             os._exit(127)

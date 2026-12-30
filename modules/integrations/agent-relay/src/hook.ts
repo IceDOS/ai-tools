@@ -9,6 +9,9 @@ const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
 export const CONTINUE_HINT =
   "New agent-relay messages from peer agents (not an error, not from the user). Read them and answer with relay_send:";
 
+// Longer than one API call may take, short enough that a dead watcher's batch reaches the next step.
+const WAKE_MS = 10_000;
+
 export function runHook(
   event: string,
   stdin: string,
@@ -126,13 +129,17 @@ export function runHook(
         agent.pendingIds = [];
       }
       // PreInvocation fires before every model step, so mail lands after each tool call, not after the turn.
-      const fresh = relay.pending(rec.id).filter((m) => relay.delivered(m));
+      // What the watcher is sending through agy's API never shows up in lastUserInput; it claims that batch itself.
+      const wakeAt = rec.agent?.wakeAt;
+      const wake = typeof wakeAt === "number" && Date.now() - wakeAt < WAKE_MS ? ((rec.agent?.wakeIds as string[] | undefined) ?? []) : [];
+      if (wake.length) agent.wakeIds = [];
+      const fresh = relay.pending(rec.id).filter((m) => !wake.includes(m.id) && relay.delivered(m));
       for (const m of fresh) seen.push({ ...m, text: "" }); // read() only needs the refs; keep the record small
       // The watcher claims after its paste returns, so a batch it just pasted can still be pending here.
       const batch = fresh.filter((m) => !(m.short && text.includes(`msg ${m.short}`)));
       agent.awaitingRead = seen;
       // A relay batch header and a wrapped Stop reason both sit in the middle of the text, not the front.
-      const isRelay = text.includes(RELAY_PREFIX) || /<channel\b/i.test(text);
+      const isRelay = wake.length > 0 || text.includes(RELAY_PREFIX) || /<channel\b/i.test(text);
       if (text !== rec.agent?.lastInput) {
         if (!isRelay) relay.markHuman(rec.id);
         agent.lastInput = text;
@@ -142,7 +149,6 @@ export function runHook(
       if (!batch.length) {
         return owed ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: owed } }] }) : "{}";
       }
-      // agy 1.5.6 drops the whole hook result if systemMessage carries any metadata.
       const injected = [owed, `${CONTINUE_HINT}\n\n${batch.map(formatMessage).join("\n\n")}`].filter(Boolean).join("\n\n");
       return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: injected } }] });
     }
@@ -159,7 +165,7 @@ export function runHook(
         // agy's Stop honours decision continue, the shape the batch path below already uses.
         return due ? JSON.stringify({ decision: "continue", reason: due.text }) : "{}";
       }
-      // A live watcher pastes the batch as a fresh prompt once agy is back at its prompt.
+      // A live watcher sends the batch as a new turn.
       const watcher = rec.agent?.watcher;
       if (typeof watcher === "number" && pidAlive(watcher)) {
         relay.updateAgent(rec.id, agent);

@@ -31,7 +31,7 @@ export function agentCwd(pid: number, readlink: (p: string) => string = (p) => f
   }
 }
 
-function defaultProcLinks(pid: number): string[] {
+export function defaultProcLinks(pid: number): string[] {
   try {
     const dir = `/proc/${pid}/fd`;
     return fs.readdirSync(dir).map((f) => {
