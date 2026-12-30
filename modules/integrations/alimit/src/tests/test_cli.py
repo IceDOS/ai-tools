@@ -358,6 +358,21 @@ class TestRenderStatusline(unittest.TestCase):
         self.assertIn("gem 5h", out)
         self.assertIn("gem wk", out)
 
+    def test_prompt_colours_the_label_of_the_bucket_limiting_the_model(self):
+        rates = [self._rate(window="antigravity@work/gemini-5h"), self._rate(window="antigravity@work/gemini-weekly")]
+
+        def bar(model):
+            return cli.render_prompt({"model": model}, rates, 0, agent="antigravity").partition("\n")[2]
+
+        plain = bar({"id": "x"})
+        marked = bar({"id": "x", "quota_bucket": "gemini-weekly"})
+        self.assertEqual(marked, plain.replace("gem wk", f"\033[{cli.ORANGE};1mgem wk\033[0m"))
+        self.assertNotEqual(marked, plain)
+        # custom models have no bucket, and a bucket can name a window alimit has not stored
+        for bucket in (None, "", 5, "3p-weekly"):
+            self.assertEqual(bar({"id": "x", "quota_bucket": bucket}), plain)
+        self.assertEqual(bar("x"), plain)
+
     def test_render_bar_mixed_tags_keeps_labels_and_no_title(self):
         r1 = self._rate(window="antigravity@mparmpamanos/gemini-5h", util=13.3)
         r2 = self._rate(window="antigravity@jim3692/gemini-weekly", util=8.5)

@@ -362,9 +362,10 @@ def _bar_label(window: str, single: bool, strip_tag: bool = False) -> str:
 
 
 def _statusline_segment(r, color, label_width: int = 0, single: bool = False, now_ms: int | None = None,
-                        strip_tag: bool = False) -> str:
+                        strip_tag: bool = False, limiting: bool = False) -> str:
+    label = _bar_label(r.window, single, strip_tag=strip_tag).rjust(label_width)
     # a runway already marks a window that caps before reset, so no separate alert
-    seg = [_bar_label(r.window, single, strip_tag=strip_tag).rjust(label_width),
+    seg = [_c(f"{ORANGE};1", label, color) if limiting else label,
            _c(f"{_util_code(r.util)};1", f"{fmt_num(r.util)}%", color)]
     if r.per_hour >= 0.1:
         seg.append(_c("2", f"{fmt_num(r.per_hour)}/h", color))
@@ -506,8 +507,17 @@ def _short_path(cwd: str, project: str | None) -> str:
     return path if len(parts) <= 3 else "/".join([parts[0], "\u2026", *parts[-2:]])
 
 
-def render_bar(rlist, now_ms: int, color: bool | None = True) -> str:
-    """Bordered table with one cell per usage window, then the resets, one per group sharing one."""
+def limiting_window(payload, agent: str) -> str | None:
+    """The window that limits the current model: agy 1.6.5+ names its bucket in model.quota_bucket."""
+    model = payload.get("model")
+    bucket = model.get("quota_bucket") if isinstance(model, dict) else None
+    return agent + config.PROVIDER_SEP + bucket if isinstance(bucket, str) and bucket else None
+
+
+def render_bar(rlist, now_ms: int, color: bool | None = True, limiting: str | None = None) -> str:
+    """Bordered table with one cell per usage window, then the resets, one per group sharing one.
+
+    The `limiting` window's label takes the model name's colour."""
     active = shown(rlist)
     tags = {config.split_account(r.window)[1] for r in active}
     title = None
@@ -522,7 +532,8 @@ def render_bar(rlist, now_ms: int, color: bool | None = True) -> str:
     usage, resets = [], []
     c_on = True if color is None else color
     for reset_ts, rates in group_by_reset(active):
-        usage += [_statusline_segment(r, c_on, label_width, single, now_ms=now_ms, strip_tag=strip_tag) for r in rates]
+        usage += [_statusline_segment(r, c_on, label_width, single, now_ms=now_ms, strip_tag=strip_tag,
+                                      limiting=config.split_account(r.window)[0] == limiting) for r in rates]
         resets.append((_c("2", RESET_GLYPH + fmt_dur(reset_ts - now_ms), c_on) if reset_ts else "", len(rates)))
     rows = [usage or ["alimit: no usage"]]
     if any(text for text, _ in resets):
@@ -556,7 +567,7 @@ def render_prompt(payload, rlist, now_ms: int, agent: str = "claude") -> str:
         head.append(_c(CYAN, last, True) + (_c("2", sep, True) + _c(GREY, avg, True) if avg else ""))
     if seg := relay.segment():
         head.append(_c(CYAN, seg, True))
-    return "  ".join(head) + "\n" + render_bar(rlist, now_ms)
+    return "  ".join(head) + "\n" + render_bar(rlist, now_ms, limiting=limiting_window(payload, agent))
 
 
 def cross_metrics(rlist):
