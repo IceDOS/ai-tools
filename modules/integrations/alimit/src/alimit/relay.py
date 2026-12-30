@@ -161,8 +161,7 @@ def write_live(payload, pids=None, root=None):
     if not isinstance(provider, str) or not provider:
         provider = None
     model = cli.model_name(payload)
-    compact = cli._auto_compact_window() if provider == "claude" else None
-    pct = _round_pct(cli.context_pct(payload, compact))
+    pct = _round_pct(cli.context_pct(payload, provider))
     model_obj = payload.get("model")
     effort = cli._model_level(payload, model_obj) if isinstance(model_obj, dict) else None
     if not isinstance(effort, str) or not effort:

@@ -38,18 +38,6 @@ def read_payload():
     return data if isinstance(data, dict) else {}
 
 
-def mcp_tool_name(call_args):
-    if not isinstance(call_args, dict):
-        return ""
-    server = call_args.get("ServerName") or ""
-    tool = call_args.get("ToolName") or ""
-    if isinstance(server, str) and server.startswith('"') and server.endswith('"'):
-        server = server[1:-1]
-    if isinstance(tool, str) and tool.startswith('"') and tool.endswith('"'):
-        tool = tool[1:-1]
-    return f"{server}/{tool}" if server and tool else ""
-
-
 def transcript_title(path, state):
     # Hooks fire per tool call, so only the bytes appended since the last scan are read.
     if not path:
@@ -170,7 +158,7 @@ def main(argv):
     payload = read_payload()
     event = event.strip() or str(payload.get("hook_event_name") or "").strip()
     session_id = payload.get("session_id", "")
-    if event in ("SessionStart", "UserPromptSubmit", "Stop", "Interrupt", "SessionEnd"):
+    if event in ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "SessionEnd"):
         # An interrupted tool never posts its exit hook, so drop any stale timer here.
         tool_state.clear(session_id)
 
@@ -216,14 +204,8 @@ def main(argv):
         terminal_title.start_ticker(tty)
 
     elif event == "PreToolUse":
-        raw_tool = payload.get("tool_name", "")
-        tool = raw_tool
-        if raw_tool == "call_mcp_tool":
-            mcp_name = mcp_tool_name(payload.get("tool_input"))
-            if mcp_name:
-                tool = mcp_name
-        tool_input = payload.get("tool_input")
-        detail = tool_state.detail_for(tool, tool_input, DESCRIBED, FILES)
+        tool = payload.get("tool_name", "")
+        detail = tool_state.detail_for(tool, payload.get("tool_input"), DESCRIBED, FILES)
         tool_state.save(session_id, tool, call_id=payload.get("tool_use_id"), detail=detail)
         with state_lock(tty):
             terminal_title.save(tty, {**title_state, "working": True})
@@ -231,7 +213,7 @@ def main(argv):
     elif event in ("PostToolUse", "PostToolUseFailure"):
         tool_state.clear(session_id, call_id=payload.get("tool_use_id"))
 
-    elif event in ("Stop", "Interrupt"):
+    elif event in ("Stop", "StopFailure", "Interrupt"):
         with state_lock(tty):
             terminal_title.save(tty, {**title_state, "working": False})
 

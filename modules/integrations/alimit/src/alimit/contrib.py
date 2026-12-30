@@ -2,8 +2,11 @@
 Code session transcripts (``~/.claude/projects/<cwd>/<session>.jsonl``).
 
 Mirrors the breakdown Claude Code's ``/usage`` screen shows. Local + approximate:
-- subagent transcripts aren't inlined (this build), so a subagent's cost is read
-  from the ``toolUseResult`` aggregate on the spawning turn;
+- subagents, background ones included, are read from their own transcripts
+  (``<session>/subagents/**/agent-*.jsonl``); the ``toolUseResult`` on the spawning
+  turn is ignored, it holds only the last response's usage;
+- a response is logged once per content block with the same usage, so it is counted
+  once per message id;
 - per-MCP-server / per-Skill use Claude Code's own precomputed attribution fields
   (``attributionMcpServer`` / ``attributionSkill``) rather than name-parsing.
 """
@@ -51,6 +54,14 @@ def _ts_ms(iso) -> int | None:
         return None
 
 
+def _agent_type(path: Path) -> str | None:
+    """Agent type from the ``agent-<id>.meta.json`` beside a subagent transcript."""
+    try:
+        return json.loads(path.with_suffix(".meta.json").read_text()).get("agentType")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def analyze(
     hours: int = 24,
     now_ms: int | None = None,
@@ -68,13 +79,17 @@ def analyze(
     by_agent: dict[str, float] = defaultdict(float)
     sessions: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])  # [main, sub]
 
-    for path in sorted(root.glob("*/*.jsonl")):
+    seen: set[str] = set()
+    subagent_logs = sorted(root.glob("*/*/subagents/**/agent-*.jsonl"))
+    for path in sorted(root.glob("*/*.jsonl")) + subagent_logs:
         if skip_old_files:
             try:
                 if path.stat().st_mtime * 1000 < cutoff:
                     continue  # untouched within the window — skip for speed
             except OSError:
                 continue
+        is_sub = "subagents" in path.relative_to(root).parts
+        agent = _agent_type(path) if is_sub else None
         try:
             with open(path, errors="replace") as fh:
                 for line in fh:
@@ -88,33 +103,29 @@ def analyze(
                     ts = _ts_ms(obj.get("timestamp"))
                     if ts is not None and ts < cutoff:
                         continue
-                    typ = obj.get("type")
+                    if obj.get("type") != "assistant":
+                        continue
                     sid = obj.get("sessionId", "?")
-                    if typ == "assistant":
-                        usage = (obj.get("message") or {}).get("usage") or {}
-                        w = _weight(usage)
-                        if w <= 0:
-                            continue
-                        total += w
+                    msg = obj.get("message") or {}
+                    usage = msg.get("usage") or {}
+                    w = _weight(usage)
+                    if w <= 0 or msg.get("id") in seen:
+                        continue
+                    if msg.get("id"):
+                        seen.add(msg["id"])
+                    total += w
+                    if is_sub:
+                        subagent += w
+                        by_agent[agent or obj.get("attributionAgent") or "agent"] += w
+                    else:
                         main += w
-                        sessions[sid][0] += w
-                        if _context(usage) > CONTEXT_HIGH:
-                            ctx_over += w
-                        if obj.get("attributionMcpServer"):
-                            by_mcp[obj["attributionMcpServer"]] += w
-                        if obj.get("attributionSkill"):
-                            by_skill[obj["attributionSkill"]] += w
-                    elif typ == "user":
-                        tur = obj.get("toolUseResult")
-                        if isinstance(tur, dict) and tur.get("agentType"):
-                            u = tur.get("usage") or {}
-                            w = _weight(u) if u else float(tur.get("totalTokens", 0) or 0)
-                            if w <= 0:
-                                continue
-                            total += w
-                            subagent += w
-                            by_agent[tur["agentType"]] += w
-                            sessions[sid][1] += w
+                    sessions[sid][is_sub] += w
+                    if _context(usage) > CONTEXT_HIGH:
+                        ctx_over += w
+                    if obj.get("attributionMcpServer"):
+                        by_mcp[obj["attributionMcpServer"]] += w
+                    if obj.get("attributionSkill"):
+                        by_skill[obj["attributionSkill"]] += w
         except OSError:
             continue
 

@@ -1,9 +1,7 @@
-# Whether `icedos gc` prunes stale claude session data (unshade-style).
 [icedos.ai-tools.agents.claude-code]
-includeInIcedosGc = false
 # Whether Claude Code loads MCP servers from the claude.ai account.
 claudeAiMcpServers = false
-# Retain session transcripts/history newer than this many days on GC.
+# Days Claude Code keeps session files before its own cleanup deletes them.
 sessionRetentionDays = 30
 # Whether the launcher shows a desktop entry that opens in the default terminal.
 desktopEntry = false

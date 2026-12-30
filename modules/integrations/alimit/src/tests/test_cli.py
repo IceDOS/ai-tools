@@ -144,7 +144,6 @@ class TestCmdStatusline(unittest.TestCase):
         with mock.patch.object(cli.store, "connect", return_value=self.con), \
              mock.patch.object(cli, "_now_ms", return_value=1_800_000_000_000), \
              mock.patch.object(cli, "_git", return_value=None), \
-             mock.patch.object(cli, "_auto_compact_window", return_value=None), \
              mock.patch.object(cli.relay.time, "time", return_value=live_time), \
              mock.patch.object(cli.sys, "stdin", io.StringIO(json.dumps(payload))), \
              mock.patch.object(cli.sys, "stdout", out):
@@ -246,12 +245,11 @@ class TestCmdStatusline(unittest.TestCase):
             "current_usage": {"input_tokens": 10_000, "output_tokens": 5_000,
                               "cache_creation_input_tokens": 20_000, "cache_read_input_tokens": 20_000},
         }}), 25.0)
-        big = {"context_window": {"context_window_size": 1_000_000, "used_percentage": 10,
-                                  "current_usage": {"input_tokens": 100_000}}}
-        self.assertEqual(cli.context_pct(big, 400_000), 25.0)
-        self.assertEqual(cli.context_pct(big, 2_000_000), 10.0)
-        self.assertEqual(cli.context_pct(
-            {"context_window": {"context_window_size": 1_000_000, "used_percentage": 20}}, 400_000), 50.0)
+        # Payload of Claude Code 2.1.358 with autoCompactWindow = 300000 on a 1M model.
+        claude = {"context_window": {"context_window_size": 1_000_000, "used_percentage": 50,
+                                     "current_usage": {"input_tokens": 150_000}}}
+        self.assertEqual(cli.context_pct(claude, "claude"), 50.0)
+        self.assertEqual(cli.context_pct(claude, "antigravity"), 15.0)
         self.assertIsNone(cli.context_pct({"context_window": {"used_percentage": None}}))
         self.assertIsNone(cli.context_pct({}))
 

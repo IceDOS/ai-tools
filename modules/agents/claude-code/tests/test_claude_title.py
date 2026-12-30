@@ -200,18 +200,6 @@ class HookTest(unittest.TestCase):
                 self.pre_tool(name, args, call_id=f"t{idx}")
                 self.assertEqual(tool_state.load("s")["detail"], expected)
 
-    def test_mcp_tool_with_description_has_no_detail(self):
-        self.pre_tool("call_mcp_tool", {
-            "ServerName": '"agent-relay"',
-            "ToolName": '"send"',
-            "description": "should not show",
-            "toolSummary": "should not show",
-        })
-        record = tool_state.load("s")
-        self.assertEqual(record["tool"], "agent-relay/send")
-        self.assertNotIn("detail", record)
-        self.assertNotIn("should not show", Path(tool_state.path("s")).read_text())
-
     def test_mcp_prefixed_tool_has_no_detail(self):
         self.pre_tool("mcp__agent-relay__send", {"description": "should not show"})
         self.assertNotIn("detail", tool_state.load("s"))
@@ -223,16 +211,6 @@ class HookTest(unittest.TestCase):
     def test_long_description_is_truncated_to_80_characters(self):
         self.pre_tool("Bash", {"command": "true", "description": "y" * 100})
         self.assertEqual(len(tool_state.load("s")["detail"]), 80)
-
-    def test_an_mcp_tool_shows_its_server(self):
-        self.run_hook("SessionStart", {"session_id": "s"})
-        self.run_hook("PreToolUse", {
-            "session_id": "s",
-            "tool_name": "call_mcp_tool",
-            "tool_input": {"ServerName": '"agent-relay"', "ToolName": '"send"'},
-            "tool_use_id": "t1",
-        })
-        self.assertEqual(tool_state.load("s").get("tool"), "agent-relay/send")
 
     def test_a_failed_tool_clears_the_timer(self):
         self.run_hook("SessionStart", {"session_id": "s"})
@@ -261,6 +239,15 @@ class HookTest(unittest.TestCase):
         state = self.run_hook("Interrupt", {"session_id": "s", "source": "user"})
         self.assertEqual(tool_state.load("s"), None)
         self.assertEqual(state.get("working"), False)
+
+    def test_an_api_error_clears_the_tool_and_stops_the_glyph(self):
+        # An API error fires StopFailure in place of Stop.
+        self.run_hook("SessionStart", {"session_id": "s"})
+        self.run_hook("UserPromptSubmit", {"session_id": "s"})
+        self.run_hook("PreToolUse", {"session_id": "s", "tool_name": "Bash", "tool_use_id": "t"})
+        state = self.run_hook("StopFailure", {"session_id": "s", "error": "server_error"})
+        self.assertEqual(state.get("working"), False)
+        self.assertIsNone(tool_state.load("s"))
 
     def test_session_start_and_end_clear_a_tool_record_left_by_an_interrupt(self):
         for event in ("SessionStart", "SessionEnd"):

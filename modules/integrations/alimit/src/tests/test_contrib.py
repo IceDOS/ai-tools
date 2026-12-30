@@ -30,20 +30,36 @@ class TestContrib(unittest.TestCase):
             {"type": "assistant", "sessionId": "s1", "timestamp": ts,
              "message": {"usage": {"input_tokens": 0, "output_tokens": 0,
                                    "cache_creation_input_tokens": 0, "cache_read_input_tokens": 200000}}},
-            # subagent completion (Explore) — cost via toolUseResult aggregate
+            # spawning turn: its aggregate must not add to the subagent transcript below
             {"type": "user", "sessionId": "s1", "timestamp": ts,
              "toolUseResult": {"agentType": "Explore",
                                "usage": {"input_tokens": 0, "output_tokens": 2000,
                                          "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}},
         ]
-        (d / "sess.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+        # one response split over two content blocks repeats its id and usage
+        lines[0]["message"]["id"] = "m1"
+        lines.insert(1, lines[0])
+        self.write(d / "sess.jsonl", lines)
+
+        def sub(mid, out):
+            return {"type": "assistant", "sessionId": "s1", "timestamp": ts, "isSidechain": True,
+                    "message": {"id": mid, "usage": {"output_tokens": out}}}
+        subs = d / "s1" / "subagents"
+        self.write(subs / "agent-a.jsonl", [sub("m2", 1000), sub("m2", 1000), sub("m3", 600)])
+        (subs / "agent-a.meta.json").write_text('{"agentType": "Explore"}')
+        # nested, without a meta file
+        self.write(subs / "workflows" / "w1" / "agent-b.jsonl", [sub("m4", 400)])
+
+    def write(self, path, lines):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def test_analyze_weights_and_pcts(self):
         acc = contrib.analyze(hours=24, now_ms=NOW, root=self.root, skip_old_files=False)
-        # weights: A=6000 (1000 in + 1000 out*5), B=20000 (200k read*0.1), C=10000 (2000 out*5)
+        # weights: A=6000 (1000 in + 1000 out*5), B=20000 (200k read*0.1), subagents=10000 (1000+600+400 out*5)
         self.assertAlmostEqual(acc["total"], 36000.0)
         self.assertAlmostEqual(acc["main"], 26000.0)
         self.assertAlmostEqual(acc["subagent"], 10000.0)
@@ -52,7 +68,8 @@ class TestContrib(unittest.TestCase):
         self.assertEqual(j["context_over_150k_pct"], 56)  # 20000/36000
         self.assertEqual(j["mcp"]["icedos"], 17)          # 6000/36000
         self.assertEqual(j["skills"]["memory-first"], 17)
-        self.assertEqual(j["subagents"]["Explore"], 28)
+        self.assertEqual(j["subagents"]["Explore"], 22)   # 8000/36000
+        self.assertEqual(j["subagents"]["agent"], 6)      # 2000/36000
         self.assertEqual(j["subagent_heavy_pct"], 0)      # sub share 0.28 < 0.5
 
     def test_time_window_excludes_old(self):

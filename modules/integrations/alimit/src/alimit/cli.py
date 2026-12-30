@@ -407,32 +407,15 @@ def _git(cwd: str):
     return branch, dirty, behind, ahead
 
 
-def _auto_compact_window() -> int | None:
-    try:
-        v = _json.loads(config.SETTINGS_PATH.read_text()).get("autoCompactWindow")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return v if isinstance(v, int) and v > 0 else None
-
-
-def context_pct(payload, compact_window: int | None = None) -> float | None:
-    """Context window fill from the status line payload, or None before the first response.
-
-    Measured against min(model window, autoCompactWindow) so 100% means compaction."""
+def context_pct(payload, agent: str | None = None) -> float | None:
+    """Context window fill from the status line payload, or None before the first response."""
     ctx = payload.get("context_window") or {}
-    usage, size = ctx.get("current_usage") or {}, ctx.get("context_window_size")
-    pct = ctx.get("used_percentage")
-    if usage:
-        used = sum(usage.get(k) or 0 for k in
-                   ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    elif isinstance(pct, (int, float)) and size:
-        used = pct * size / 100
-    elif isinstance(pct, (int, float)):
-        return float(pct)
-    else:
-        return None
-    limits = [w for w in (size, compact_window) if w]
-    return 100.0 * used / min(limits) if limits else None
+    usage, size, pct = ctx.get("current_usage"), ctx.get("context_window_size"), ctx.get("used_percentage")
+    # Claude's own percentage already counts against its auto-compact window, so 100% means compaction.
+    if agent != "claude" and usage and size:
+        return 100.0 * sum(usage.get(k) or 0 for k in
+                           ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")) / size
+    return float(pct) if isinstance(pct, (int, float)) else None
 
 
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
@@ -558,9 +541,7 @@ def render_prompt(payload, rlist, now_ms: int, agent: str = "claude") -> str:
     head = [where]
     if model := model_label(payload):
         head.append(model)
-    # autoCompactWindow is a Claude Code setting
-    compact = _auto_compact_window() if agent == "claude" else None
-    if (ctx := context_pct(payload, compact)) is not None:
+    if (ctx := context_pct(payload, agent)) is not None:
         head.append(_c(_util_code(ctx), f"{pie(ctx)} {fmt_num(ctx)}%", True))
     if rate := speed.render(payload.get("transcript_path")):
         last, sep, avg = rate.partition(" · ")

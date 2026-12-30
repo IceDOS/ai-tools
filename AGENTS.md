@@ -300,10 +300,15 @@ Point this repo's `overrideUrl` at the local checkout in the config root
     (`fetchFromGitHub`/`fetchFromGitLab`/`fetchgit`/`path`) and that source's fields.
     `path` is copied into the store at eval time, and pure eval forbids host paths there.
   - `claudeAiMcpServers` controls `ENABLE_CLAUDEAI_MCP_SERVERS` (default false); sets default settings (`remoteControlAtStartup`, `autoCompactWindow`, `promptSuggestionEnabled`, `awaySummaryEnabled`, `autoDreamEnabled`, `precomputeCompactionEnabled`, `attribution`) via mkDefault.
+  - `sessionRetentionDays` sets Claude's own `cleanupPeriodDays`, which prunes old session files during a session.
+    There is no `icedos gc` hook for Claude.
   - `terminal-title` (on by default) sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` and owns the title through
-    `tool_timer.py` hooks (SessionStart, UserPromptSubmit, Pre/PostToolUse(Failure), Stop, SessionEnd):
-    `"<glyph> <title>"` with a working spinner and tool timer. The text is the transcript's
-    `custom-title` (a `/rename`) or else Claude's one-shot `ai-title`; no model call is made for it.
+    `tool_timer.py` hooks (SessionStart, UserPromptSubmit, Pre/PostToolUse(Failure), Stop, StopFailure,
+    Interrupt, SessionEnd): `"<glyph> <title>"` with a working spinner and tool timer. An API error fires
+    `StopFailure` in place of `Stop`, so both must end the spinner. The text is a `/rename`
+    (`custom-title` in the transcript), else the topic from `agent-title` when that package exists. The
+    variable also stops Claude's own title request, so `ai-title` only shows up in transcripts from
+    sessions that ran without it.
 - `ai-accounts` — **standalone** module that owns `icedos.ai-tools.integrations.ai-accounts.users.<name>`
   (self-materialised via `genDefaults`). `ai-account exec <agent> --` picks an account (flag,
   `AI_ACCOUNT_<AGENT>`, sticky, alimit headroom, `default`) and execs the real binary with
@@ -345,6 +350,8 @@ Point this repo's `overrideUrl` at the local checkout in the config root
     skipped, and a missing `resets_at` (an idle 5h window) counts as a reset. Agent bars print it
     as `1%=X% 5h`, the dashboard one line per pair. Ollama's `session`
     is unpaired: its length is undocumented, and current Ollama plans only have a monthly allowance.
+  - `alimit contrib` reads subagent usage from `<session>/subagents/**/agent-*.jsonl`, not from `toolUseResult`, and
+    counts each message id once.
   - `alimit headroom` ranks accounts by each window's peak (`rates.compute`), not its last row.
   - API keys come from env, then pi-agent's `auth.json`, then opencode's; alimit never
     refreshes Claude Code's OAuth token.
@@ -387,8 +394,8 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   `mcp/lib/upstream-skills.nix`. Each name in `autoload` adds a `<name>-autoload` rule telling agents
   to load that skill at session start. Both repos are also Claude Code plugins, which bring their hooks
   and slash commands. unslop sets `programs.claude-code.plugins.unslop` to the fetched repo. ponytail
-  sets `CLAUDE_CODE_PLUGIN_DIRS` in Claude's settings env instead: Claude checks a plugin's manifest hook
-  files and hooks modules against its real path, and a skills-dir symlink into the store fails that check.
+  sets `CLAUDE_CODE_PLUGIN_DIRS` in Claude's settings env instead: older versions refused a plugin's manifest hook
+  files and hooks modules behind a skills-dir symlink into the store. 2.1.358 loads them either way.
   ponytail is a pi package too, so it adds the repo's store path to `pi-agent.packages`. Each agent that
   gets the plugin or package lists the module's skills in its exclude option (`claude-code.excludeSkills`,
   `pi-agent.skills.exclude`), so they don't also load from the pool. Claude Code also drops a shared

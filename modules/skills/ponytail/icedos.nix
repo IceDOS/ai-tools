@@ -48,7 +48,7 @@ in
         in
         {
           # The repo is also a Claude Code plugin and a pi package; both ship these skills themselves.
-          # Claude refuses its hook files and band module through a skills-dir symlink into the store; a plugin dir resolves the link first.
+          # Older Claude versions refuse its hook files and band module through a skills-dir symlink into the store (2.1.358 loads them).
           home-manager.sharedModules = [
             { programs.claude-code.settings.env.CLAUDE_CODE_PLUGIN_DIRS = "${src}"; }
           ];

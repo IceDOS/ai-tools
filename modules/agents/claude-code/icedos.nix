@@ -15,7 +15,6 @@ let
     ;
 
   claudeDefaults = (importTOML ./config.toml).icedos.ai-tools.agents.claude-code;
-  gcDefaults = claudeDefaults;
   terminalTitleDefaults = claudeDefaults.terminal-title;
 
   marketplaceTemplate = head (importTOML ./config.toml)
@@ -46,29 +45,26 @@ let
 in
 {
   options.icedos.ai-tools.agents.claude-code = {
-    # Whether `icedos gc` prunes stale claude session data (unshade-style).
-    includeInIcedosGc = mkBoolOption { default = gcDefaults.includeInIcedosGc; };
-
     # Whether Claude Code loads MCP servers from the claude.ai account.
     claudeAiMcpServers = mkBoolOption { default = claudeDefaults.claudeAiMcpServers; };
 
-    # Retain session transcripts/history newer than this many days on GC.
+    # Days Claude Code keeps session files before its own cleanup deletes them.
     sessionRetentionDays = mkIntBetweenOption {
       path = "icedos.ai-tools.agents.claude-code.sessionRetentionDays";
       source = ./config.toml;
-      default = gcDefaults.sessionRetentionDays;
+      default = claudeDefaults.sessionRetentionDays;
     } 1 3650;
 
     # Whether the launcher installs a desktop entry opening in the default terminal.
-    desktopEntry = mkBoolOption { default = gcDefaults.desktopEntry; };
+    desktopEntry = mkBoolOption { default = claudeDefaults.desktopEntry; };
 
-    extraArgs = mkStrListOption { default = gcDefaults.extraArgs; };
+    extraArgs = mkStrListOption { default = claudeDefaults.extraArgs; };
 
     # Custom skills specific to Claude Code (name = SKILL.md content).
     skills = mkAttrsOfOption { default = { }; } lib.types.lines;
 
     # Shared skills Claude Code skips, e.g. ones an installed plugin already ships.
-    excludeSkills = mkStrListOption { default = gcDefaults.excludeSkills; };
+    excludeSkills = mkStrListOption { default = claudeDefaults.excludeSkills; };
 
     # Terminal title "<glyph> <title>"; animated ticker driven by hooks.
     terminal-title = {
@@ -154,7 +150,7 @@ in
 
           # Servers the mcp.servers entries scope to claude-code; the shared registry never carries them.
           scopedMcpServers = config.icedos.ai-tools.mcp.servers-for.claude-code;
-          gcDays = config.icedos.ai-tools.agents.claude-code.sessionRetentionDays;
+          sessionRetentionDays = config.icedos.ai-tools.agents.claude-code.sessionRetentionDays;
           desktopEntry = config.icedos.ai-tools.agents.claude-code.desktopEntry;
           claudeExtraArgs = config.icedos.ai-tools.agents.claude-code.extraArgs;
           claudeAiMcpServers = config.icedos.ai-tools.agents.claude-code.claudeAiMcpServers;
@@ -164,43 +160,6 @@ in
           claudeViewSkills = config.icedos.ai-tools.agents.views.claude-code.skills;
           claudeGlobalPlugins = config.icedos.ai-tools.agents.pool.claude-code.globalPlugins;
           claudePerAgentPlugins = config.icedos.ai-tools.agents.pool.claude-code.plugins;
-
-          # Prune stale claude session data during `icedos gc` in nh clean style.
-          claudeGcHook = ''
-            C="''${HOME}/.claude"
-            [ -d "''${C}" ] || exit 0
-
-            gc_section "''${C}" "path"
-            gc_note "Keeping paths newer than ''${DIM_GREEN}${toString gcDays}''${NC}d"
-
-            gc_by_age ${toString gcDays} "''${C}/projects" -mindepth 2 -type f -name '*.jsonl'
-
-            # A session subdir stays with a recent transcript, else until nothing in it is recent.
-            shopt -s nullglob
-            for d in "''${C}"/projects/*/*/; do
-              d="''${d%/}"
-              case "$d" in */memory) continue ;; esac
-              if [ -f "$d.jsonl" ] && ! find "$d.jsonl" -mtime "+${toString gcDays}" -print -quit | grep -q .; then
-                gc_ok "$d"
-              elif find "$d" -type f -newermt "@$(( $(date +%s) - ${toString gcDays}*86400 ))" -print -quit | grep -q .; then
-                gc_ok "$d"
-              else
-                gc_del "$d"
-              fi
-            done
-            shopt -u nullglob
-
-            gc_by_age ${toString gcDays} "''${C}/plans" -maxdepth 1 -type f -name '*.md'
-            gc_by_age ${toString gcDays} "''${C}/session-env" -mindepth 1 -maxdepth 1 -type d
-            gc_by_age ${toString gcDays} "''${C}/file-history" -type f
-            gc_by_age ${toString gcDays} "''${C}/shell-snapshots" -type f
-
-            gc_commit
-            if [ -d "''${C}/file-history" ]; then
-              find "''${C}/file-history" -mindepth 1 -type d -empty -delete 2>/dev/null || true
-            fi
-            exit 0
-          '';
 
           # tool_timer.py imports the shared title modules, so they share one directory.
           claudeTitleScripts = pkgs.runCommand "claude-code-title-scripts" { } ''
@@ -362,11 +321,6 @@ in
             label = lib.mkDefault "Claude Code";
           };
 
-          # `icedos gc` prunes stale claude session data per user (unshade-style).
-          icedos.system.gc.hooks.postGc = mkIf config.icedos.ai-tools.agents.claude-code.includeInIcedosGc [
-            claudeGcHook
-          ];
-
           assertions =
             let
               # (user, marketplace) pairs so failures name the user too.
@@ -494,6 +448,7 @@ in
                     # Shared icedos.ai-tools entries; mkDefault lets a same-named programs.claude-code entry win.
                     rules = lib.mapAttrs (_: lib.mkDefault) rules;
                     settings = {
+                      cleanupPeriodDays = lib.mkDefault sessionRetentionDays;
                       remoteControlAtStartup = lib.mkDefault false;
                       autoCompactWindow = lib.mkDefault 300000;
                       promptSuggestionEnabled = lib.mkDefault false;
@@ -533,6 +488,7 @@ in
                           }
                         ];
                         Stop = [ { hooks = titleHook "Stop"; } ];
+                        StopFailure = [ { hooks = titleHook "StopFailure"; } ];
                         Interrupt = [ { hooks = titleHook "Interrupt"; } ];
                         SessionEnd = [ { hooks = titleHook "SessionEnd"; } ];
                       };
