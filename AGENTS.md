@@ -168,8 +168,10 @@ Point this repo's `overrideUrl` at the local checkout in the config root
 
 ## Notable modules / gotchas
 - `freebuff`: the prebuilt binary that the `freebuff` npm launcher downloads from codebuff.com, pinned in
-  `source.json` from the launcher's `binaryChecksums` (`update.sh`), so it never self-updates. It sets
-  `CODEBUFF_RG_PATH` to a store ripgrep and registers itself in agent-launch. State stays in `~/.config/manicode`.
+  `source.json` from the launcher's `binaryChecksums` (`update.sh`), so it never self-updates. A store
+  `rg` sits beside the binary, which otherwise unpacks its own into the user's cache. It registers itself in
+  agent-launch. State stays in `~/.config/manicode`. It has no hooks or turn-end signal, so `title_proxy.py`
+  reads prompts from its `Freebuff: <prompt>` title and tells work from idle by redraws that no input explains.
 - `pi-agent`: upstream pi (`pkgs.pi-coding-agent`) wrapped to use `$XDG_CONFIG_HOME/pi-agent`
   (`settings.dataDir`) and to refuse `pi update`. Nix owns `mcp.json` (from `programs.mcp.servers`,
   `timeout = settings.mcpCallTimeout`) and `APPEND_SYSTEM.md`, so `pi mcp add` cannot write there;

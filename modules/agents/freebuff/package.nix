@@ -3,7 +3,6 @@
   stdenvNoCC,
   fetchurl,
   autoPatchelfHook,
-  makeWrapper,
   ripgrep,
 }:
 
@@ -28,10 +27,7 @@ stdenvNoCC.mkDerivation {
   };
   sourceRoot = ".";
 
-  nativeBuildInputs = [
-    autoPatchelfHook
-    makeWrapper
-  ];
+  nativeBuildInputs = [ autoPatchelfHook ];
 
   # Bun single-file binary: stripping drops the appended JS payload.
   dontStrip = true;
@@ -40,8 +36,10 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     install -Dm755 freebuff -t $out/libexec/freebuff
     install -Dm644 tree-sitter.wasm -t $out/libexec/freebuff
-    makeWrapper $out/libexec/freebuff/freebuff $out/bin/freebuff \
-      --set-default CODEBUFF_RG_PATH ${lib.getExe ripgrep}
+    # Without an rg beside it, the binary unpacks its own into the user's cache; it overwrites CODEBUFF_RG_PATH.
+    ln -s ${lib.getExe ripgrep} $out/libexec/freebuff/rg
+    mkdir -p $out/bin
+    ln -s $out/libexec/freebuff/freebuff $out/bin/freebuff
     runHook postInstall
   '';
 

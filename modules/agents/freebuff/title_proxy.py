@@ -22,9 +22,22 @@ import terminal_title
 PREFIX = "Freebuff: "
 FALLBACK = "Freebuff"
 QUIET_S = 2.0
+# Freebuff redraws 7-10 times a second while it works, and answers input within about 5 ms.
+ECHO_S = 0.05
+BUSY_GAP_S = 0.25
+BUSY_S = 1.0
 TICK = 0.25
 # An unterminated OSC longer than this is not a title: pass it on instead of holding output.
 MAX_OSC = 4096
+# Inside tmux and screen Freebuff wraps its title in a DCS passthrough.
+WRAPPERS = (b"\x1bPtmux;\x1b", b"\x1bP")
+OPENERS = tuple(w + b"\x1b]" for w in WRAPPERS) + (b"\x1b]",)
+
+
+def partial_opener(data):
+    """The longest end of data that may be the first bytes of the next OSC."""
+    sizes = range(max(map(len, OPENERS)) - 1, 0, -1)
+    return next((data[-n:] for n in sizes if any(o.startswith(data[-n:]) for o in OPENERS)), b"")
 
 
 class OscFilter:
@@ -37,17 +50,16 @@ class OscFilter:
         data, self.pending = self.pending + data, b""
         out, titles, i = bytearray(), [], 0
         while True:
-            start = data.find(b"\x1b]", i)
-            if start < 0:
-                # A lone ESC at the end may be the first half of the next OSC.
-                if data.endswith(b"\x1b"):
-                    out += data[i:-1]
-                    self.pending = b"\x1b"
-                else:
-                    out += data[i:]
+            osc = data.find(b"\x1b]", i)
+            if osc < 0:
+                self.pending = partial_opener(data[i:])
+                out += data[i:len(data) - len(self.pending)]
                 return bytes(out), titles
+            wrapper = next((w for w in WRAPPERS if data.endswith(w, i, osc)), b"")
+            start = osc - len(wrapper)
             out += data[i:start]
-            bel, st = data.find(b"\x07", start), data.find(b"\x1b\\", start)
+            # A wrapped title ends with the wrapper's own ST, after its BEL.
+            bel, st = -1 if wrapper else data.find(b"\x07", osc), data.find(b"\x1b\\", osc)
             ends = [(e, n) for e, n in ((bel, 1), (st, 2)) if e >= 0]
             if not ends:
                 if len(data) - start > MAX_OSC:
@@ -56,7 +68,7 @@ class OscFilter:
                     self.pending = data[start:]
                 return bytes(out), titles
             end, size = min(ends)
-            body = data[start + 2:end]
+            body = data[osc + 2:end].rstrip(b"\x07")
             if body[:2] in (b"0;", b"1;", b"2;"):
                 titles.append(body[2:].decode(errors="replace"))
             else:
@@ -65,10 +77,42 @@ class OscFilter:
 
     def flush(self):
         # Called when output goes quiet, so a held lone ESC is not stuck.
-        if self.pending == b"\x1b":
-            self.pending = b""
-            return b"\x1b"
-        return b""
+        if b"\x1b]" in self.pending:
+            return b""
+        held, self.pending = self.pending, b""
+        return held
+
+
+class Activity:
+    """Whether Freebuff works: it has no turn-end signal, so its redraws that no input explains tell."""
+
+    def __init__(self):
+        self.prompted = self.working = False
+        self.last_input = self.last_draw = self.run_start = self.last_busy = float("-inf")
+
+    def prompt(self, now):
+        self.prompted = self.working = True
+        self.last_busy = now
+
+    def input(self, now):
+        self.last_input = now
+
+    def output(self, now):
+        if now - self.last_input < ECHO_S:
+            return
+        # Lone redraws happen when idle too, such as one about 250 ms after a key.
+        if now - self.last_draw > BUSY_GAP_S:
+            self.run_start = now
+        else:
+            self.last_busy = now
+            # Work also starts without a new title: after a question is answered or a queue wait.
+            if self.prompted and now - self.run_start >= BUSY_S:
+                self.working = True
+        self.last_draw = now
+
+    def check(self, now):
+        self.working = self.working and now - self.last_busy < QUIET_S
+        return self.working
 
 
 class Topic:
@@ -163,7 +207,7 @@ def main(argv):
     saved = termios.tcgetattr(0)
     tty.setraw(0)
     osc = OscFilter()
-    working, last_out, shown, rid, rid_at = False, 0.0, None, "", 0.0
+    activity, shown, rid, rid_at = Activity(), None, "", 0.0
     try:
         while True:
             ready, _, _ = select.select([master, 0], [], [], TICK)
@@ -177,10 +221,10 @@ def main(argv):
                     break
                 out, titles = osc.feed(data)
                 write_all(1, out)
-                last_out = now
+                activity.output(now)
                 for prompt in filter(None, map(prompt_from, titles)):
                     topic.submit(prompt)
-                    working = True
+                    activity.prompt(now)
             elif not ready:
                 write_all(1, osc.flush())
             if 0 in ready:
@@ -188,11 +232,10 @@ def main(argv):
                 if not data:
                     break
                 write_all(master, data)
-            # Freebuff has no turn-end signal: its output going quiet is the best one there is.
-            working = working and now - last_out < QUIET_S
+                activity.input(now)
             if now >= rid_at:
                 rid, rid_at = terminal_title.relay_id(pid), now + terminal_title.TITLE_REFRESH
-            glyph = frames[int(now / TICK) % len(frames)] if working else args.idle_glyph
+            glyph = frames[int(now / TICK) % len(frames)] if activity.check(now) else args.idle_glyph
             title = terminal_title.compose_title(glyph, terminal_title.with_relay(topic.text(), rid))
             # Only between bursts: a title written mid-frame could split an escape sequence.
             if title != shown and not select.select([master], [], [], 0)[0]:

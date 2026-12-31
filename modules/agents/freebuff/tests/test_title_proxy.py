@@ -47,10 +47,90 @@ class OscFilterTest(unittest.TestCase):
         self.assertEqual(osc.flush(), b"\x1b")
         self.assertEqual(osc.flush(), b"")
 
+    def test_a_wrapped_title_is_dropped_whole(self):
+        for data in (b"a\x1bPtmux;\x1b\x1b]0;Freebuff: hi\x07\x1b\\b", b"a\x1bP\x1b]0;Freebuff: hi\x07\x1b\\b"):
+            for cut in range(len(data) + 1):
+                self.assertEqual(self.feed_all(data[:cut], data[cut:]), (b"ab", ["Freebuff: hi"]), cut)
+
+    def test_other_wrapped_sequences_pass_through_untouched(self):
+        data = b"\x1bPtmux;\x1b\x1b]52;c;eA==\x07\x1b\\\x1bPtmux;\x1b\x1b]52;c;eA==\x1b\x1b\\\x1b\\\x1bP+q5463\x1b\\z"
+        for cut in range(len(data) + 1):
+            self.assertEqual(self.feed_all(data[:cut], data[cut:]), (data, []), cut)
+
+    def test_a_held_wrapper_start_is_flushed_when_quiet(self):
+        osc = title_proxy.OscFilter()
+        self.assertEqual(osc.feed(b"a\x1bPtm"), (b"a", []))
+        self.assertEqual(osc.flush(), b"\x1bPtm")
+
     def test_prompt_from_title(self):
         self.assertEqual(title_proxy.prompt_from("Freebuff: say hi "), "say hi")
         self.assertEqual(title_proxy.prompt_from("Other"), "")
         self.assertEqual(title_proxy.prompt_from(""), "")
+
+
+class ActivityTest(unittest.TestCase):
+    """Timings are the ones measured on Freebuff 0.2.39."""
+
+    def setUp(self):
+        self.activity, self.now = title_proxy.Activity(), 0.0
+
+    def draw(self, seconds, every=0.12):
+        end = self.now + seconds
+        while self.now < end:
+            self.now += every
+            self.activity.output(self.now)
+        return self.activity.check(self.now)
+
+    def wait(self, seconds):
+        self.now += seconds
+        return self.activity.check(self.now)
+
+    def type(self, seconds, every):
+        end, seen = self.now + seconds, []
+        while self.now < end:
+            self.activity.input(self.now)
+            self.activity.output(self.now + 0.005)
+            if every > 0.256:
+                self.activity.output(self.now + 0.256)
+            seen.append(self.wait(every))
+        return seen
+
+    def test_redraws_before_the_first_prompt_are_not_work(self):
+        self.assertFalse(self.draw(5))
+
+    def test_a_turn_works_until_the_redraws_stop(self):
+        self.activity.prompt(self.now)
+        self.assertTrue(self.draw(12))
+        self.assertTrue(self.wait(1.9))
+        self.assertFalse(self.wait(0.2))
+
+    def test_work_that_resumes_without_a_title_is_seen(self):
+        self.activity.prompt(self.now)
+        self.draw(3)
+        self.assertFalse(self.wait(6))
+        self.assertFalse(self.draw(0.5))
+        self.assertTrue(self.draw(1))
+
+    def test_typing_does_not_hold_or_start_work(self):
+        for every in (0.1, 0.3, 0.6):
+            self.activity.prompt(self.now)
+            self.draw(3)
+            self.type(3, every)
+            self.assertNotIn(True, self.type(5, every), every)
+
+    def test_typing_during_a_turn_keeps_it_working(self):
+        self.activity.prompt(self.now)
+        for _ in range(40):
+            self.activity.input(self.now)
+            self.activity.output(self.now + 0.005)
+            self.activity.output(self.now + 0.08)
+            self.assertTrue(self.wait(0.12))
+
+    def test_a_lone_idle_redraw_is_not_work(self):
+        self.activity.prompt(self.now)
+        self.draw(3)
+        self.wait(15)
+        self.assertFalse(self.draw(0.1))
 
 
 class TopicTest(unittest.TestCase):
@@ -101,7 +181,11 @@ class TopicTest(unittest.TestCase):
 class ProxyTest(unittest.TestCase):
     def test_bytes_pass_through_and_the_exit_code_survives(self):
         # The proxy needs a tty on stdin/stdout, so it runs under its own pty here.
-        child = "import sys; sys.stdout.write('\\x1b]0;Freebuff: hello\\x07out\\x1b]11;?\\x07'); sys.exit(3)"
+        # It stays up for a moment, because no title is shown once the child is gone.
+        child = (
+            "import sys, time; sys.stdout.write('\\x1b]0;Freebuff: hello\\x07out\\x1b]11;?\\x07');"
+            "sys.stdout.flush(); time.sleep(0.5); sys.exit(3)"
+        )
         pid, fd = pty.fork()
         if pid == 0:
             os.execv(sys.executable, [
