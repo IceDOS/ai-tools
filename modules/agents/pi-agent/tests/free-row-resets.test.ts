@@ -71,10 +71,10 @@ async function row(opts: {
     },
     isIdle: () => true,
   };
-  await h.session_start({}, ctx);
   mkdirSync(shared.stateDir(), { recursive: true });
-  // Our pid keeps ensureCollector quiet (no child needed for a render test).
+  // Our pid keeps ensureCollector quiet; a real collector would overwrite the state published below.
   writeFileSync(shared.statePidFile(key), String(process.pid));
+  await h.session_start({}, ctx);
   const publish = (free: any) =>
     writeFileSync(
       shared.stateFile(key),
