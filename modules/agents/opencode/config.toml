@@ -10,7 +10,7 @@
 # Keys merged into OpenCode's declarative configuration ($XDG_CONFIG_HOME/opencode/opencode.json).
 [icedos.ai-tools.agents.opencode.settings]
 
-# Keys merged into OpenCode's terminal client configuration ($XDG_CONFIG_HOME/opencode/cli.json).
+# Terminal client settings. They win over the ones the TUI saves in $XDG_CONFIG_HOME/opencode/cli.json.
 [icedos.ai-tools.agents.opencode.cli]
 
 # Terminal window title configuration for OpenCode.
@@ -54,7 +54,7 @@ turnEndMessage = true
 # Display running elapsed time for active tool calls in the TUI.
 toolTimer = true
 
-# Whether `icedos gc` prunes stale OpenCode session and log data.
+# Whether `icedos gc` prunes stale OpenCode sessions, logs, title topics and unused snapshots.
 includeInIcedosGc = false
 
 # Retain session data and logs newer than this many days on GC.
@@ -71,7 +71,7 @@ freeReview = false
 [icedos.ai-tools.agents.opencode.extensions.context-language-models]
 # Whether to enable opencode-clm.
 enable = false
-# Exact npm version to pin, e.g. "0.5.1"; "" installs the latest release once.
+# Exact npm version to pin, e.g. "0.6.0"; "" installs the latest release once.
 version = ""
 # Context budget in tokens (e.g. "32k", "32000"), percentage ("50%"), or "window". "" = plugin default (50%).
 budget = ""
@@ -83,7 +83,7 @@ remindAt = ""
 reminderCooldown = ""
 # Edit gate deciding whether context growth is accepted: "fit" | "shrink" | "none". "" = plugin default ("fit").
 gate = ""
-# Overflow guard withholding old tool results when over budget: "withhold" | "off". "" = plugin default ("withhold").
+# Overflow guard withholding old tool results when over budget: "withhold" | "off". "" = plugin default ("withhold"). CLM 0.6.0 ignores it.
 guard = ""
 # Character cap per tool result in effective context (e.g. "10000" or "10000:0.5", "off"). "" = plugin default (off).
 observationCap = ""

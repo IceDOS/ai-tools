@@ -11,7 +11,7 @@ npm_cache="$cache_dir/npm"
 
 mkdir -p "$config_dir"
 
-# Derives the cache key matching OpenCode packages/util/src/npm.ts lines 82-86, 95.
+# Derives the cache key matching OpenCode packages/util/src/npm.ts.
 spec_to_key() {
   local s=$1
   if [[ "$s" =~ ^(@[^@/]+/[^@]+)(@.+)?$ ]]; then

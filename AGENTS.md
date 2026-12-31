@@ -245,8 +245,9 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   `agent-launch` registers locator `pi-agent`, which zed's bridge resolves from pi's per-cwd session dirs.
 - `antigravity`: owns `icedos.ai-tools.agents.antigravity.users.<name>`. Its package's `agy` runs `agy.sh`, which passes agy's hidden `--gemini_dir` flag so the data dir is `~/.local/share/gemini` and no `~/.gemini` appears; an ai-accounts account (`AI_ACCOUNT_ANTIGRAVITY` set, own `HOME`) keeps its own `.gemini`. The script exports `ICEDOS_GEMINI_DIR`, which the status line and title scripts read through `tool_state.gemini_dir()`. Always start agy through this package, since the raw binary falls back to `~/.gemini`. The old launcher's symlink farm (`~/.local/state/icedos/antigravity/home`) is emptied on activation except its `.gemini` link, which saved conversations still name. Code outside agy reads `~/.local/share/gemini` directly, and ai-accounts gets it as `dataDir`. The `rlm` plugin (`modules/agents/antigravity/plugins/rlm/`, powered by the shared server in `modules/mcp/rlm/`, enabled via `extensions.recursive-language-models.enable`) ports pi-rlm to agy. It packages the unmodified `rlm_kernel.py` pinned from `@florianguyonnet/pi-rlm` alongside the `rlm_mcp` server and links `~/.config/gemini/plugins/rlm`. When `extensions.recursive-language-models.autoload` is true, the `agy` wrapper appends `--agent rlm`. Child agents run headless via `agy -p --agent rlm --output-format stream-json`; the kernel preamble adds `rlm_batch(prompts)`, one `rlm_batch_request` that the host fans out over a thread pool of `maxParallel` children per call (shared with opencode, since both use `modules/mcp/rlm/`; upstream `rlm()` stays serial). Children are logged to `<dataDir>/children/<session>/<id>.jsonl`. The CLI and server exchange metadata through `sessions/<pid>.json`. Kernel data variables are pickled after each cell and restored when a conversation resumes; the postGc hook prunes old snapshots, child logs and harness notes. The `/refine` harness records persistent prompt and memory notes injected during session start. Running children show live in the terminal title (`· 3 rlm d1:2 d2:1`, per depth from each start record, counted by `tool_state.py` from the child logs via `ANTIGRAVITY_RLM_DATA_DIR`) and as a status-bar snapshot, since agy never redraws the bar during a tool call, and the timer names an MCP call `<ServerName>/<ToolName>` (`rlm_kernel/ipython`) instead of `call_mcp_tool`; a log whose start-record `pid` (the rlm server) is gone counts as ended. `/rlm-children` is answered by the plugin's PreInvocation hook with an `errorMessage` plus `terminate`, so it costs no model turn; `/rlm-children <id>` (or `#seq` or a unique prefix) posts a child transcript; plugin skills arrive namespaced (`/rlm:rlm-children`); agy (checked up to 1.6.6) accepts `systemMessage.metadata.user_markdown` but never shows it in the TUI, so the answer stays an `errorMessage`. `/agents` switches to rlm by forking the conversation. In agy RLM mode, `run_workflow` fans out agents using tools or MCP with `type_name="worker"`; the plugin ships the `worker` subagent.
 - `opencode`: built on Home Manager's `programs.opencode`. Declarative settings land in
-  `~/.config/opencode/opencode.json` (`settings`) and client TUI configuration in
-  `~/.config/opencode/cli.json` (`cli`). Rules from `rules` and `opencode.rules` are concatenated
+  `~/.config/opencode/opencode.json` (`settings`) and client TUI configuration (`cli`)
+  in the wrapper's `OPENCODE_CLI_CONFIG_CONTENT`, which OpenCode merges over `~/.config/opencode/cli.json`: that file stays the TUI's own,
+  a declared key wins over it, and lists such as `plugins` replace each other whole. Rules from `rules` and `opencode.rules` are concatenated
   sorted by name into `programs.opencode.context` (`~/.config/opencode/AGENTS.md`). Skills from
   `skills.pool` and `opencode.skills` map to `programs.opencode.skills`, with `excludeSkills`
   filtering out skills provided by plugins. The `ponytail` skills module adds its upstream opencode
@@ -257,17 +258,17 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   is true, an OpenCode TUI plugin (`alimit/opencode/tui.tsx`) renders usage in slot `app` via
   `cli.plugins`. CLM extension `extensions.context-language-models` (`opencode/clm/module.nix`) adds
   `opencode-clm[@version]` through opencode's npm installer (pinning a version disables auto-update),
-  with the non-empty fields as plugin options; `compaction = "off"` also sets `compaction.auto = false`. CLM 0.5.1 mirrors each session into `<project>/.opencode/clm/` unless `mirrorDir` is set, and its own `compaction` option has no effect on OpenCode 2, so it isn't passed.
+  with the non-empty fields as plugin options; `compaction = "off"` also sets `compaction.auto = false`. CLM 0.6.0 mirrors each session into `<project>/.opencode/clm/` unless `mirrorDir` is set. Its own `compaction` option works on OpenCode 2 for `auto` (asks the model to edit near OpenCode's threshold) and `on` (doesn't ask), so those are passed; `off` only logs a warning, so it isn't. It ignores `guard`.
   RLM extension `extensions.recursive-language-models` (`opencode/rlm/module.nix`, powered by `modules/mcp/rlm/`)
   registers MCP server `kernel` and the `opencode-rlm` server plugin; `autoload` sets `default_agent = "rlm"`.
   Agent `rlm` denies every tool except `execute`, `skill`, `kernel_*`, and dynamically generated allow rules for configured MCP servers (`<server>_*`), reached from `execute` as `tools.<server>["<tool>"]` (opencode permissions are last-match). Children run headless
   via `opencode run --format json --agent rlm --auto --standalone`; `icedos-status` renders an opencode RLM children footer row. Data lives in
   `${XDG_STATE_HOME:-~/.local/state}/icedos/rlm`, shared with antigravity's rlm (disjoint session ids).
-  `/rlm-children` lists children and `/rlm-children <id>` (or `#seq` or a unique prefix) posts a child transcript, as plugin commands, and `/refine` harness notes are injected through the `context` hook.
+  `/rlm-children` lists children and `/rlm-children <id>` (or `#seq` or a unique prefix) posts a child transcript, as plugin commands (`session.synthetic` with `resume: false`, so no model turn; the TUI shows only its `description`), and `/refine` harness notes are injected through the `context` hook.
   `codeReview` ships the `code-review` skill (needs RLM) and `freeReview` its loop on `opencode/*-free`
   children started with `opencode run --agent build`. npm extension `power` (`npmExtensions` in
   `icedos.nix`) takes `{enable,version,options}`; TUI-only packages go to `cli.plugins`, the rest to
-  `settings.plugins` (tok/s is native: `cli.session.tps`). OpenCode 2.3 accepts an `lsp` key but has no LSP client, so the module sets none.
+  `settings.plugins` (tok/s is native: `cli.session.tps`). OpenCode (checked up to 2.7.0) accepts an `lsp` key but has no LSP client, so the module sets none.
   With the `vpn-rotate` module enabled, the `plugins/vpn-rotate` server plugin runs
   `vpn-rotate` from the `session.retry` hook on `provider.rate-limit`/`provider.free-limit` errors of provider
   `opencode` and retries at once on exit 0. While the state file says `tunnel`, its `model.request` hook points that
@@ -284,12 +285,15 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   so opencode skips `~/.claude/skills`. Background web service `web.{enable,extraArgs}` runs `opencode serve`
   under a systemd user unit. `ai-accounts` isolates credentials and session history under
   `~/.local/state/icedos/ai-accounts/opencode/<account>/` (`OPENCODE_CONFIG_DIR` seeded with
-  `opencode.json`, `OPENCODE_DB` pointing to `opencode.db`); provider `opencode-go`, login
+  `opencode.json` and `cli.json`, `OPENCODE_DB` pointing to `opencode.db`, and an own `service.json` with `disabled: true`, because the shared background service ignores both variables and would use the account it was started with); provider `opencode-go`, login
   `opencode auth login`, logged-in check reads the `credential` table read-only. `includeInIcedosGc`
   prunes `~/.local/share/opencode/log/` and deletes root sessions older than `sessionRetentionDays`
   (read from `opencode.db` read-only) via `opencode --standalone session delete`, so the background
-  service is never started. `agent-launch` registers locator `opencode` (`--session {id}`), which zed's
-  bridge resolves from `opencode.db` (`session_v2`, read-only).
+  service is never started. It also drops `snapshot/<project>` once no session in the user's own or any account's database has that
+  project and nothing in it changed within the retention (accounts share the snapshot dir), and old title topics. `instruction_blob`
+  rows stay: OpenCode writes one before anything references it, and a session with a missing blob dies. `agent-launch` registers locator `opencode` (`--session {id}`), which zed's
+  bridge resolves from `opencode.db` (`session_v2`, read-only), the accounts' databases included. The title is idle while a permission
+  or question waits and working while any subagent of the session runs; topics persist in `~/.local/state/icedos/opencode/topics/`.
 - `claude-code` — owns `icedos.ai-tools.agents.claude-code.users.<name>` (`mkSubmoduleAttrsOption`,
   filled per normal user via `genDefaults`) and enables `programs.claude-code` for every hm user
   (`enable = lib.mkDefault true`, `enableMcpIntegration = true`). It feeds the shared

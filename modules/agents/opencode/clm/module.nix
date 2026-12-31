@@ -12,7 +12,6 @@ let
     clm:
     let
       pkg = "opencode-clm" + lib.optionalString (clm.version != "") "@${clm.version}";
-      # Omit compaction: OpenCode 2 manages it via settings.compaction.auto.
       rawOptions = {
         inherit (clm)
           budget
@@ -32,6 +31,8 @@ let
           reasoning
           dumpRequests
           ;
+        # "off" is OpenCode's own setting (compaction.auto, below); CLM only warns about it.
+        compaction = lib.optionalString (clm.compaction != "off") clm.compaction;
       };
       options = lib.filterAttrs (_: v: v != "") rawOptions;
     in
