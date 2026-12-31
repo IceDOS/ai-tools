@@ -2,7 +2,7 @@
 # Install a desktop entry that runs pi in the default terminal (Terminal=true).
 desktopEntry = false
 
-# Whether `icedos gc` prunes old pi sessions and pi-rlm snapshots.
+# Whether `icedos gc` prunes old pi sessions, pi-rlm snapshots and child logs. Skipped while pi runs.
 includeInIcedosGc = false
 
 # `icedos gc` prunes those older than this many days.

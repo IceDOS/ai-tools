@@ -740,6 +740,12 @@
             D="${dataDirLib.shell cfg.settings.dataDir}"
             [ -d "$D" ] || { log_warn "pi-agent gc: data dir $D not found; skipping"; exit 0; }
 
+            # Resuming does not touch a session's mtime, and pi cannot resume a file deleted under it.
+            if ${pkgs.procps}/bin/pgrep -u "$UID" -x pi >/dev/null; then
+              log_warn "pi-agent gc: pi is running and may have an old session open; skipping"
+              exit 0
+            fi
+
             gc_section "$D" "path"
             gc_note "Keeping paths newer than ''${DIM_GREEN}${toString cfg.sessionRetentionDays}''${NC}d"
 
@@ -749,13 +755,12 @@
 
             gc_commit
 
-            if [ -d "$D/sessions" ]; then
-              gc_section "$D/sessions" "empty session dir"
-              while IFS= read -r -d $'\0' d; do
-                gc_del "$d"
-              done < <(find "$D/sessions" -mindepth 1 -maxdepth 1 -type d -empty -print0 2>/dev/null)
-              gc_commit
-            fi
+            # rlm-children.ts makes a dir per session, most of which stay empty.
+            gc_section "$D" "empty session dir"
+            while IFS= read -r -d $'\0' d; do
+              gc_del "$d"
+            done < <(find "$D/sessions" "$D/pi-rlm/children" -mindepth 1 -maxdepth 1 -type d -empty -print0 2>/dev/null)
+            gc_commit
             exit 0
           '';
 
