@@ -172,7 +172,6 @@ in
 
           opencodeCommand = cfg.launchWrapper ++ [ "opencode" ];
 
-          # Prune stale OpenCode logs and old sessions via CLI when not running
           opencodeViewSkills = config.icedos.ai-tools.agents.views.opencode.skills;
           opencodeGlobalPlugins = config.icedos.ai-tools.agents.pool.opencode.globalPlugins;
 
@@ -180,19 +179,44 @@ in
             O="''${HOME}/.local/share/opencode"
             [ -d "''${O}" ] || exit 0
 
-            gc_section "''${O}" "path"
+            gc_section "''${O}" "item"
             gc_note "Keeping paths newer than ''${DIM_GREEN}${toString gcDays}''${NC}d"
 
             if [ -d "''${O}/log" ]; then
               gc_by_age ${toString gcDays} "''${O}/log" -type f
             fi
 
-            # Per-account DBs (ai-accounts, OPENCODE_DB) are out of scope; GC prunes the default user data dir only.
+            sessions() { ${pkgs.sqlite}/bin/sqlite3 -readonly "$1" "SELECT $2;" 2>/dev/null; }
+
+            # Accounts share the snapshot dir, so a project is unused only when no database has a session for it.
+            used=" "
+            for db in "''${O}"/opencode*.db "''${XDG_STATE_HOME:-''${HOME}/.local/state}/icedos/ai-accounts"/opencode/*/opencode.db; do
+              [ -f "''${db}" ] || continue
+              if ! projects=$(sessions "''${db}" "DISTINCT project_id FROM session_v2"); then
+                used=""
+                break
+              fi
+              used+="''${projects//$'\n'/ } "
+            done
+            for snap in "''${O}"/snapshot/*/; do
+              snap="''${snap%/}"
+              if [ ! -d "''${snap}" ] || [ -z "''${used}" ] || [[ "''${used}" == *" ''${snap##*/} "* ]]; then
+                continue
+              fi
+              [ -n "$(find "''${snap}" -mtime -${toString (gcDays + 1)} -print -quit)" ] || gc_del "''${snap}"
+            done
+
+            gc_by_age ${toString gcDays} "''${XDG_STATE_HOME:-''${HOME}/.local/state}/icedos/opencode/topics" -type f
+
+            # Old sessions in ai-accounts databases are out of scope; only the user's own database is pruned.
             if [ -f "''${O}/opencode.db" ]; then
               cutoff_ms=$(( ($(date +%s) - ${toString gcDays}*86400) * 1000 ))
-              old_sessions=$(${pkgs.sqlite}/bin/sqlite3 -readonly "''${O}/opencode.db"                 "SELECT id FROM session_v2 WHERE parent_id IS NULL AND time_updated < $cutoff_ms;" 2>/dev/null || true)
-              for s in $old_sessions; do
-                ${pkgs.opencode}/bin/opencode --standalone session delete "$s" >/dev/null 2>&1 || true
+              for s in $(sessions "''${O}/opencode.db" "id FROM session_v2 WHERE parent_id IS NULL AND time_updated < $cutoff_ms"); do
+                if ${pkgs.opencode}/bin/opencode --standalone session delete "$s" >/dev/null 2>&1; then
+                  gc_del_entry "session $s"
+                else
+                  gc_skip "session $s" "could not delete"
+                fi
               done
             fi
 
@@ -267,6 +291,9 @@ in
                   else
                     pkgs.opencode;
 
+                # OpenCode layers this over cli.json, so the TUI can save its own settings there.
+                inherit (config.programs.opencode) cli;
+
                 wrappedPackage = pkgs.symlinkJoin {
                   name = "opencode-wrapped";
                   version = basePackage.version;
@@ -276,6 +303,11 @@ in
                     rm "$out/bin/opencode"
                     makeWrapper ${basePackage}/bin/opencode "$out/bin/opencode" \
                       --set OPENCODE_DISABLE_CLAUDE_CODE_SKILLS 1 \
+                      ${
+                        lib.optionalString (
+                          cli != { }
+                        ) "--set OPENCODE_CLI_CONFIG_CONTENT ${lib.escapeShellArg (builtins.toJSON cli)}"
+                      } \
                       ${lib.optionalString (
                         cfg.extraArgs != [ ]
                       ) "--add-flags ${lib.escapeShellArg (lib.concatStringsSep " " cfg.extraArgs)}"}
@@ -372,7 +404,10 @@ in
                           { };
                       managedSkills = lib.filter (name: !(userSkills ? ${name})) opencodeViewSkills;
                     in
-                    lib.listToAttrs (
+                    {
+                      "opencode/cli.json" = mkIf (cli != { }) { enable = false; };
+                    }
+                    // lib.listToAttrs (
                       map (name: {
                         name = "opencode/skills/${name}";
                         value.source = config.lib.file.mkOutOfStoreSymlink "${config.xdg.dataHome}/icedos/agents/view/opencode/skills/${name}";

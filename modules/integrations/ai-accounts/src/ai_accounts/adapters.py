@@ -22,8 +22,9 @@ AGY_CREDS: tuple = ("antigravity-cli/antigravity-oauth-token",)
 
 CLAUDE_SEED = frozenset({"settings.json"})
 PI_SEED = frozenset({"settings.json"})
-OPENCODE_PRIVATE = frozenset()
-OPENCODE_SEED = frozenset({"opencode.json"})
+OPENCODE_PRIVATE = frozenset({"service.json"})
+# The TUI saves cli.json with rename-over-save; the declared part comes from the wrapper's env.
+OPENCODE_SEED = frozenset({"opencode.json", "cli.json"})
 # agy rewrites these with rename-over-save, so a symlink would not survive (2026-10-11, Step 1 of Task 16).
 # agy also replaces builtin with a real dir when its checksum differs after an upgrade.
 AGY_SEED = frozenset({"antigravity-cli/settings.json", "antigravity-cli/cache",
@@ -102,6 +103,8 @@ def _antigravity(acct, cfg):
 
 def _opencode(acct, cfg):
     _mirrored(acct, cfg.real_dirs["opencode"], OPENCODE_PRIVATE, OPENCODE_SEED)
+    # A shared background service keeps the config and DB it started with, so accounts run their own server.
+    (acct.dir / "service.json").write_text('{"disabled": true}\n')
     return Launch({
         "OPENCODE_CONFIG_DIR": str(acct.dir),
         "OPENCODE_DB": str(acct.dir / "opencode.db"),

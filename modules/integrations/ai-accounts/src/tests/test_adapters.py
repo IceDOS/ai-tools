@@ -296,9 +296,32 @@ class AdapterTest(unittest.TestCase):
             "OPENCODE_DB": str(acct.dir / "opencode.db"),
         })
         self.assertTrue((acct.dir / "plugins").is_symlink())
-        self.assertTrue((acct.dir / "cli.json").is_symlink())
+        self.assertFalse((acct.dir / "cli.json").is_symlink())
         self.assertTrue((acct.dir / "opencode.json").is_file())
         self.assertFalse((acct.dir / "opencode.json").is_symlink())
+
+    def test_opencode_account_keeps_its_own_cli_settings(self):
+        (self.real / "cli.json").write_text("{}")
+        acct = Account("opencode", "work")
+        acct.dir.mkdir(parents=True)
+        (acct.dir / "cli.json").symlink_to(self.real / "cli.json")
+        adapters.prepare(acct, self.cfg)
+        own = acct.dir / "cli.json"
+        self.assertFalse(own.is_symlink())
+        own.write_text('{"theme": {"name": "nord"}}')
+        adapters.prepare(acct, self.cfg)
+        self.assertIn("nord", own.read_text())
+        self.assertEqual((self.real / "cli.json").read_text(), "{}")
+
+    def test_opencode_never_uses_the_shared_service(self):
+        (self.real / "service.json").write_text('{"password": "real"}')
+        for acct in (Account("opencode", "work"), Account("opencode", "solo", "isolated")):
+            acct.dir.mkdir(parents=True)
+            if acct.name == "work":  # link left by an older ai-account
+                (acct.dir / "service.json").symlink_to(self.real / "service.json")
+            adapters.prepare(acct, self.cfg)
+            self.assertEqual((acct.dir / "service.json").read_text(), '{"disabled": true}\n')
+        self.assertEqual((self.real / "service.json").read_text(), '{"password": "real"}')
 
     def test_opencode_isolated_has_no_links(self):
         acct = Account("opencode", "solo", "isolated")
