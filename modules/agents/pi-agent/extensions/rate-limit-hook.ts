@@ -46,7 +46,7 @@ const MAX_RETRIES = RAW_MAX_RETRIES.startsWith("@")
   : Number.isNaN(PARSED_MAX_RETRIES)
   ? 3
   : Math.max(0, PARSED_MAX_RETRIES);
-// Models tried in order once every hook failed; empty means the provider's free models.
+// Models tried in order once every hook failed; empty means no switch.
 const RAW_FALLBACK = "@fallbackModels@";
 const FALLBACK_MODELS: string[] = RAW_FALLBACK.startsWith("@") ? [] : JSON.parse(RAW_FALLBACK);
 const FALLBACK_RETURN = "@fallbackReturn@".startsWith("@") ? "prompt" : "@fallbackReturn@";
@@ -64,7 +64,7 @@ function returnAfter(value: string): number | undefined {
   return m ? Number(m[1]) * { s: 1_000, m: 60_000, h: 3_600_000 }[m[2] as "s" | "m" | "h"] : undefined;
 }
 
-// "provider/id" or a bare id of the failing provider; free by price when the list is empty.
+// "provider/id" or a bare id of the failing provider; unknown models are skipped.
 function candidates(list: string[], provider: string, available: ModelRef[]): ModelRef[] {
   return list
     .map((ref) => {

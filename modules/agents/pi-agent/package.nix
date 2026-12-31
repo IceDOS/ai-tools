@@ -50,7 +50,6 @@ stdenvNoCC.mkDerivation {
     makeWrapper ${lib.getExe pi-coding-agent} $out/bin/pi \
       --run 'export PI_CODING_AGENT_DIR="''${PI_CODING_AGENT_DIR:-${defaultAgentDir}}"' \
       --set PI_SKIP_VERSION_CHECK 1 \
-      --set-default PI_TELEMETRY 0 \
       --set PI_SELF_UPDATE_COMMAND ${noSelfUpdate} \
       ${lib.escapeShellArgs extraWrapperArgs}
 

@@ -572,8 +572,6 @@
             lib.any (n: lib.hasInfix n b) [
               "opencode-free"
               "context-cap"
-              "alimit"
-              "llamacpp-lifecycle"
               "view-image"
               "rate-limit-hook"
             ]

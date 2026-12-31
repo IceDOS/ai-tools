@@ -199,9 +199,11 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   `PI_OPENCODE_FREE_CATALOG=off` disables the catalog entirely, `PI_OPENCODE_FREE_CATALOG_TTL_MS`
   (12h) bounds when a launch resolves again, and `PI_OPENCODE_FREE_MODELS_URL` points the resolve at
   another endpoint. `stalePools()` warns when a pooled model is no longer served, so a retired model
-  cannot sit in a bucket nothing burns. Requests copy opencode 2.3's wire shape (header and body key
-  order, a per-prompt trace), but sessions, the project hash and traces stay per process and change on
-  every rotation, and no title request is sent, so nothing links requests across rotations. llamacpp
+  cannot sit in a bucket nothing burns. Requests copy opencode's wire shape (header names and
+  order, body key order, a per-prompt trace; compared with 2.7.0), but sessions, the project hash and traces stay per
+  process and change on every rotation, and OpenCode's title request inside the session is not copied (terminal-title
+  sends its own, under its own session), so nothing links requests across rotations. Two known differences: opencode
+  gzips request bodies and sets `strict: false` on tools. llamacpp
   adds `inline.llamacpp-lifecycle` and alimit adds `inline.alimit` with `mkDefault`. pi-clm's other
   `PI_CLM_*` env goes into the wrapper as `--set-default`. Check sources with `tests/typecheck.sh`.
   `packages` entries go into settings.json `packages` and pi installs them, with `npmCommand` set to
@@ -211,7 +213,7 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   `extensions.builtin`) pi-markdown-preview
   (`extensions.markdown-preview`) and pi-web-access (`extensions.web-access`), all on by default, pi-clm (`extensions.context-language-models`) and
   pi-rlm (`extensions.recursive-language-models`) are such packages, appended after `packages` and unpinned unless their
-  `version` is set. New default packages get an `enable` and `version` option and an `optionPackages` entry. pi loads package extensions before the `extensions` list. With `steering = ""`
+  `version` is set. New default packages get an `enable` and `version` option and an `optionPackages` entry. pi loads the `extensions` list first, then packages, then its built-in extensions (codemode, MCP). With `steering = ""`
   the wrapper points `PI_CLM_STEERING` at the brief inside pi's npm dir, and pi-rlm gets
   `PI_RLM_PYTHON`, `PI_RLM_MAX_DEPTH` and `PI_RLM_MAX_PARALLEL`. The wrapper and its npm shim patch the installed pi-clm and pi-rlm
   through `lib/apply-patch.sh`, which applies a patch whole or not at all and warns at every start while one does not fit:
