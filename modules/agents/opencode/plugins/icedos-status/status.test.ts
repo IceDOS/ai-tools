@@ -38,6 +38,7 @@ import {
   updateToolProgress,
   createTopicState,
   inboxPromptText,
+  isWorking,
   noteRename,
   noteTitle,
   requestTopic,
@@ -538,6 +539,39 @@ test("runAgentTitle reads stdin, prints the title, and treats exit 1 as no title
     assert.equal(await run(["--current", "Old"], "hello"), "--current Old | hello");
     assert.equal(await run([], "fail"), undefined);
     assert.equal(await runAgentTitle(path.join(dir, "missing"))([], "x"), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("isWorking: a running child counts, a member waiting on the user wins", () => {
+  const has = (...ids: string[]) => (id: string) => ids.includes(id);
+  assert.equal(isWorking(["root", "kid"], has(), has()), false);
+  assert.equal(isWorking(["root", "kid"], has("kid"), has()), true);
+  assert.equal(isWorking(["root", "kid"], has("root", "kid"), has("kid")), false);
+});
+
+test("topics outlive the TUI, and a user's name still wins after a resume", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "topics-"));
+  try {
+    const fallback = "New session - 2026-12-31T00:00:00.000Z";
+    const first = createTopicState(`${dir}/topics`);
+    for (const id of ["a", "b", "c"]) {
+      noteTitle(first, id, fallback);
+      await requestTopic(first, id, "a long enough prompt", async () => `Topic ${id}`);
+      noteRename(first, id, "Native title");
+    }
+    noteRename(first, "b", "Mine");
+
+    const second = createTopicState(`${dir}/topics`);
+    noteTitle(second, "a", "Native title");
+    assert.equal(sessionTitle(second, "a", "Native title"), "Topic a");
+    noteTitle(second, "b", "Mine");
+    assert.equal(sessionTitle(second, "b", "Mine"), "Mine");
+    // Renamed while no TUI was open.
+    noteTitle(second, "c", "Renamed elsewhere");
+    assert.equal(sessionTitle(second, "c", "Renamed elsewhere"), "Renamed elsewhere");
+    assert.equal(await requestTopic(second, "c", "another long prompt", async () => "Nope"), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

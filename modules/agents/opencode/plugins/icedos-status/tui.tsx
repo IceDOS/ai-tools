@@ -18,6 +18,7 @@ import {
   finishTool,
   getOldestRunningTool,
   inboxPromptText,
+  isWorking,
   noteRename,
   noteTitle,
   parseRlmChildrenRow,
@@ -71,9 +72,12 @@ export default Plugin.define({
     const onExecutionEnd = (event: { data: { sessionID: string } }) => {
       runningSessions.delete(event.data.sessionID);
       const start = turnStartTimes()[event.data.sessionID];
-      const elapsed = start ? Math.max(0, Math.round((Date.now() - start) / 1000)) : 0;
-      const banner = composeTurnEnd(elapsed, new Date(Date.now()), idleGlyph);
-      setTurnEndBanners((prev) => ({ ...prev, [event.data.sessionID]: banner }));
+      // A TUI attached mid-turn never saw the start, so it has no duration to show.
+      if (start) {
+        const elapsed = Math.max(0, Math.round((Date.now() - start) / 1000));
+        const banner = composeTurnEnd(elapsed, new Date(Date.now()), idleGlyph);
+        setTurnEndBanners((prev) => ({ ...prev, [event.data.sessionID]: banner }));
+      }
       clearExecutionTools(tracker, event.data.sessionID);
       setRunningRevision((r) => r + 1);
     };
@@ -82,6 +86,7 @@ export default Plugin.define({
     cleanups.push(context.data.on("session.execution.failed", onExecutionEnd));
     cleanups.push(context.data.on("session.execution.interrupted", onExecutionEnd));
 
+    const stateHome = process.env.XDG_STATE_HOME || `${process.env.HOME || ""}/.local/state`;
     const relayRoot = process.env.AGENT_RELAY_ROOT || `${process.env.XDG_RUNTIME_DIR || "/tmp"}/agent-relay`;
 
     // 1. Terminal Title
@@ -90,7 +95,7 @@ export default Plugin.define({
       let tickCount = 0;
       let relaySession: string | undefined;
       let relayId = "";
-      const topics = createTopicState();
+      const topics = createTopicState(`${stateHome}/icedos/opencode/topics`);
       const updateTitle = () => {
         const route = context.ui.router.current();
         const sessionID = route.type === "session" ? route.sessionID : undefined;
@@ -102,9 +107,16 @@ export default Plugin.define({
         const session = sessionID ? context.data.session.get(sessionID) : undefined;
         const oldest = sessionID ? getOldestRunningTool(tracker, sessionID) : undefined;
         const isRunning = sessionID
-          ? runningSessions.has(sessionID) ||
-            context.data.session.status(sessionID) === "running" ||
-            Boolean(oldest)
+          ? isWorking(
+              // A child's own view covers only itself: its parent runs for as long as it does.
+              session?.parentID ? [sessionID] : [...new Set([sessionID, ...context.data.session.family(sessionID)])],
+              (id) =>
+                runningSessions.has(id) ||
+                context.data.session.status(id) === "running" ||
+                Boolean(getOldestRunningTool(tracker, id)),
+              (id) =>
+                Boolean(context.data.session.permission.list(id)?.length || context.data.session.form.list(id)?.length),
+            )
           : runningSessions.size > 0 || Object.keys(tracker.running).length > 0;
         const glyph = pickGlyph(isRunning, tickCount++, idleGlyph, workingGlyphs);
         if (sessionID) noteTitle(topics, sessionID, session?.title);
@@ -134,6 +146,8 @@ export default Plugin.define({
         });
         cleanups.push(
           context.data.on("session.inbox.enqueued", (event) => {
+            // Restore a saved topic or user name first: a prompt can land before the first title tick.
+            noteTitle(topics, event.data.sessionID, context.data.session.get(event.data.sessionID)?.title);
             void requestTopic(topics, event.data.sessionID, inboxPromptText(event.data.item), run).then(
               (landed) => landed && !closed && updateTitle(),
             );
@@ -255,8 +269,7 @@ export default Plugin.define({
     // 5. Relay row; agent-relay writes the ID per session on the first model request.
     // Group names live in the state dir, which is not under the runtime root.
     const relayStateDir =
-      process.env.AGENT_RELAY_STATE ||
-      `${process.env.XDG_STATE_HOME || `${process.env.HOME || ""}/.local/state`}/icedos/agent-relay`;
+      process.env.AGENT_RELAY_STATE || `${stateHome}/icedos/agent-relay`;
     const [relayTick, setRelayTick] = createSignal(0);
     const relayInterval = setInterval(() => setRelayTick((t) => t + 1), 2000);
     cleanups.push(() => clearInterval(relayInterval));
@@ -279,8 +292,7 @@ export default Plugin.define({
     // 6. RLM children row
     if (context.options.rlmRow === true) {
       const dataDir =
-        process.env.PLUGIN_DATA ||
-        `${process.env.XDG_STATE_HOME || `${process.env.HOME || ""}/.local/state`}/icedos/rlm`;
+        process.env.PLUGIN_DATA || `${stateHome}/icedos/rlm`;
       const isAlive = (pid: number) => {
         try {
           process.kill(pid, 0);

@@ -1,6 +1,6 @@
 // Pure helpers for icedos-status plugin: time formatting, title composition, glyph selection.
 import { execFile } from "node:child_process";
-import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 
 export const DEFAULT_IDLE_GLYPH = "◫";
 export const DEFAULT_WORKING_GLYPHS = ["◰", "◳", "◲", "◱"];
@@ -132,6 +132,11 @@ export function clipTitle(text: string, max = 80): string {
   const cut = flat.slice(0, max - 1);
   const space = cut.lastIndexOf(" ");
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+// A family member waiting on the user makes the title idle, even while others still run.
+export function isWorking(ids: string[], running: (id: string) => boolean, waiting: (id: string) => boolean): boolean {
+  return !ids.some(waiting) && ids.some(running);
 }
 
 export function pickGlyph(
@@ -476,10 +481,38 @@ export interface TopicState {
   userNamed: Record<string, boolean>;
   seen: Record<string, string>;
   seq: number;
+  // Where topics outlive the TUI, one file per session; empty keeps them in memory only.
+  dir: string;
 }
 
-export function createTopicState(): TopicState {
-  return { topics: {}, pending: {}, userNamed: {}, seen: {}, seq: 0 };
+export function createTopicState(dir = ""): TopicState {
+  return { topics: {}, pending: {}, userNamed: {}, seen: {}, seq: 0, dir };
+}
+
+function saveTopic(state: TopicState, sessionID: string): void {
+  if (!state.dir) return;
+  try {
+    mkdirSync(state.dir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      `${state.dir}/${sessionID}.json`,
+      JSON.stringify({
+        topic: state.topics[sessionID],
+        userNamed: state.userNamed[sessionID],
+        title: state.seen[sessionID],
+      }),
+    );
+  } catch {}
+}
+
+function restoreTopic(state: TopicState, sessionID: string, title: string): void {
+  if (!state.dir) return;
+  try {
+    const saved = JSON.parse(readFileSync(`${state.dir}/${sessionID}.json`, "utf8"));
+    // The title changed while no TUI watched: past OpenCode's own fallback, only the user does that.
+    const renamed = !isFallbackTitle(saved.title) && saved.title !== title;
+    if (saved.userNamed === true || renamed) state.userNamed[sessionID] = true;
+    if (typeof saved.topic === "string" && saved.topic) state.topics[sessionID] ??= saved.topic;
+  } catch {}
 }
 
 export type TitleRunner = (args: string[], prompt: string) => Promise<string | undefined>;
@@ -521,12 +554,15 @@ export async function requestTopic(
   delete state.pending[sessionID];
   if (!title || state.userNamed[sessionID]) return false;
   state.topics[sessionID] = title;
+  saveTopic(state, sessionID);
   return true;
 }
 
 // The title the session had when this TUI first saw it.
 export function noteTitle(state: TopicState, sessionID: string, title?: string): void {
-  if (title && state.seen[sessionID] === undefined) state.seen[sessionID] = title;
+  if (!title || state.seen[sessionID] !== undefined) return;
+  restoreTopic(state, sessionID, title);
+  state.seen[sessionID] = title;
 }
 
 // OpenCode titles a session once, from its fallback; a rename of a real title is the user's.
@@ -534,6 +570,7 @@ export function noteRename(state: TopicState, sessionID: string, title: string):
   const prev = state.seen[sessionID];
   if (!isFallbackTitle(prev) && prev !== title) state.userNamed[sessionID] = true;
   state.seen[sessionID] = title;
+  if (state.userNamed[sessionID] || state.topics[sessionID]) saveTopic(state, sessionID);
 }
 
 // A user-set name wins, then the generated topic, then OpenCode's own title.
