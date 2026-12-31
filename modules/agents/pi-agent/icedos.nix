@@ -614,17 +614,15 @@
             ]
           );
 
+          applyPatch = "${pkgs.bash}/bin/bash ${./lib/apply-patch.sh} ${pkgs.patch}/bin/patch";
+
           patchPiClmScript = pkgs.writeShellScript "pi-clm-patch" ''
             dir="$1"
             if [ -d "$dir" ] && ! ${pkgs.gnugrep}/bin/grep -q "pi-clm-native-compaction.patch v1" "$dir/src/index.ts" 2>/dev/null; then
-              if ! ${pkgs.patch}/bin/patch -p1 -d "$dir" --forward --no-backup-if-mismatch -r - < ${./patches/pi-clm-native-compaction-overflow.patch}; then
-                echo "warning: failed to apply pi-clm-native-compaction-overflow.patch to $dir" >&2
-              fi
+              ${applyPatch} "$dir" pi-clm-native-compaction-overflow.patch ${./patches/pi-clm-native-compaction-overflow.patch}
             fi
             if [ -d "$dir" ] && ! ${pkgs.gnugrep}/bin/grep -q "pi-clm-prompt-section.patch v1" "$dir/src/index.ts" 2>/dev/null; then
-              if ! ${pkgs.patch}/bin/patch -p1 -d "$dir" --forward --no-backup-if-mismatch -r - < ${./patches/pi-clm-prompt-section.patch}; then
-                echo "warning: failed to apply pi-clm-prompt-section.patch to $dir" >&2
-              fi
+              ${applyPatch} "$dir" pi-clm-prompt-section.patch ${./patches/pi-clm-prompt-section.patch}
             fi
             # Appended, not patched: a reinstall drops it and the next start re-adds it.
             brief="$dir/steering/house-brief.md"
@@ -645,28 +643,22 @@
               rm -rf "$dir"
             fi
             if [ -d "$dir" ] && { ! ${pkgs.gnugrep}/bin/grep -q "PI_RLM_EXTENSIONS" "$dir/src/child.ts" 2>/dev/null || ! ${pkgs.gnugrep}/bin/grep -q "coreChildExtensions" "$dir/src/refine.ts" 2>/dev/null; }; then
-              if ! ${pkgs.patch}/bin/patch -p1 -d "$dir" --forward --no-backup-if-mismatch -r - < ${./patches/pi-rlm-child-extensions.patch}; then
-                echo "warning: failed to apply pi-rlm-child-extensions.patch to $dir" >&2
-              fi
+              ${applyPatch} "$dir" pi-rlm-child-extensions.patch ${./patches/pi-rlm-child-extensions.patch}
             fi
             if [ -d "$dir" ] && ! ${pkgs.gnugrep}/bin/grep -q "pi-rlm-mode.patch v5" "$dir/src/index.ts" 2>/dev/null; then
               # An older version cannot be patched over; pi reinstalls the package and the npm shim patches it.
               if ${pkgs.gnugrep}/bin/grep -q "clmSection\|pi-rlm-mode.patch v" "$dir/src/index.ts" 2>/dev/null; then
                 rm -rf "$dir"
-              elif ! ${pkgs.patch}/bin/patch -p1 -d "$dir" --forward --no-backup-if-mismatch -r - < ${./patches/pi-rlm-mode.patch}; then
-                echo "warning: failed to apply pi-rlm-mode.patch to $dir" >&2
+              else
+                ${applyPatch} "$dir" pi-rlm-mode.patch ${./patches/pi-rlm-mode.patch}
               fi
             fi
             if [ -d "$dir" ] && ! ${pkgs.gnugrep}/bin/grep -q "pi-rlm-batch.patch v1" "$dir/src/kernel.ts" 2>/dev/null; then
-              if ! ${pkgs.patch}/bin/patch -p1 -d "$dir" --forward --no-backup-if-mismatch -r - < ${./patches/pi-rlm-batch.patch}; then
-                echo "warning: failed to apply pi-rlm-batch.patch to $dir" >&2
-              fi
+              ${applyPatch} "$dir" pi-rlm-batch.patch ${./patches/pi-rlm-batch.patch}
             fi
             # Applies on top of pi-rlm-child-extensions.patch; logs only when PI_RLM_CHILD_LOG_DIR is set.
             if [ -d "$dir" ] && ! ${pkgs.gnugrep}/bin/grep -q "pi-rlm-child-log.patch v1" "$dir/src/child.ts" 2>/dev/null; then
-              if ! ${pkgs.patch}/bin/patch -p1 -d "$dir" --forward --no-backup-if-mismatch -r - < ${./patches/pi-rlm-child-log.patch}; then
-                echo "warning: failed to apply pi-rlm-child-log.patch to $dir" >&2
-              fi
+              ${applyPatch} "$dir" pi-rlm-child-log.patch ${./patches/pi-rlm-child-log.patch}
             fi
           '';
 

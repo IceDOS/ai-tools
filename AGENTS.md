@@ -213,7 +213,8 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   pi-rlm (`extensions.recursive-language-models`) are such packages, appended after `packages` and unpinned unless their
   `version` is set. New default packages get an `enable` and `version` option and an `optionPackages` entry. pi loads package extensions before the `extensions` list. With `steering = ""`
   the wrapper points `PI_CLM_STEERING` at the brief inside pi's npm dir, and pi-rlm gets
-  `PI_RLM_PYTHON`, `PI_RLM_MAX_DEPTH` and `PI_RLM_MAX_PARALLEL`. The wrapper and its npm shim patch the installed pi-clm and pi-rlm:
+  `PI_RLM_PYTHON`, `PI_RLM_MAX_DEPTH` and `PI_RLM_MAX_PARALLEL`. The wrapper and its npm shim patch the installed pi-clm and pi-rlm
+  through `lib/apply-patch.sh`, which applies a patch whole or not at all and warns at every start while one does not fit:
   `patches/pi-rlm-child-extensions.patch` loads `PI_RLM_EXTENSIONS` into `rlm()` children, and
   `patches/pi-rlm-mode.patch` reads `--rlm` at session start, starts in RLM mode when `PI_RLM_AUTOLOAD=1` (`recursive-language-models.autoload`), and in RLM mode swaps only pi's built-in coding tools for ipython, keeping extension and MCP tools, their guidelines, pi-clm's guidance and pi's skills list (pi drops it when read and bash are inactive).
   Both this patch and `patches/pi-clm-prompt-section.patch` edit `event.systemPromptOptions` and never return `systemPrompt`: a returned
