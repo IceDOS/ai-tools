@@ -2,7 +2,7 @@
 // alimit usage bar at the bottom of opencode TUI (slot "app").
 import { Plugin } from "@opencode/plugin/tui"
 import { execFile } from "node:child_process"
-import { createEffect, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 
 const ALIMIT = "@alimit@"
 const PROVIDERS: Record<string, string> = {
@@ -45,25 +45,19 @@ export default Plugin.define({
       ),
     })
 
-    createEffect(() => {
-      const model = context.ui.model.current()
-      refresh(model?.providerID)
-    })
+    // model.current() changes identity on every message; only a new provider needs an extra refresh.
+    const provider = createMemo(() => context.ui.model.current()?.providerID)
+    createEffect(() => refresh(provider()))
 
-    const offStatus = context.data.on("session.status", (e) => {
-      if (e.data.status.type === "idle") {
-        const model = context.ui.model.current()
-        refresh(model?.providerID)
-      }
-    })
+    // OpenCode 2 declares session.status but never emits it.
+    const offTurnEnd = (["succeeded", "failed", "interrupted"] as const).map((end) =>
+      context.data.on(`session.execution.${end}`, () => refresh(provider())),
+    )
 
-    const timer = setInterval(() => {
-      const model = context.ui.model.current()
-      refresh(model?.providerID)
-    }, REFRESH_MS)
+    const timer = setInterval(() => refresh(provider()), REFRESH_MS)
 
     return () => {
-      offStatus()
+      for (const off of offTurnEnd) off()
       clearInterval(timer)
     }
   },
