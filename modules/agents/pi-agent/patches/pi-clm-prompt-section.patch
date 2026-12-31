@@ -1,0 +1,15 @@
+--- package/src/index.ts
++++ package/src/index.ts
+@@ -1258,9 +1258,10 @@
+ 
+ 	pi.on("before_agent_start", async (event) => {
+ 		if (!state.enabled || !store) return;
+-		const sections = [event.systemPrompt, systemGuidance(store.filePath, editingMode)];
++		const sections = [systemGuidance(store.filePath, editingMode)];
+ 		if (steering) sections.push(steeringPromptSection(steering));
+-		return { systemPrompt: sections.join("\n\n") };
++		// pi-clm-prompt-section.patch v1: a returned systemPrompt makes pi drop its own MCP server list.
++		event.systemPromptOptions.sections.pi_clm = sections.join("\n\n");
+ 	});
+ 
+ 	pi.on("context", async (event, ctx) => {

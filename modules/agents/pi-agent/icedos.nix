@@ -621,6 +621,11 @@
                 echo "warning: failed to apply pi-clm-native-compaction-overflow.patch to $dir" >&2
               fi
             fi
+            if [ -d "$dir" ] && ! ${pkgs.gnugrep}/bin/grep -q "pi-clm-prompt-section.patch v1" "$dir/src/index.ts" 2>/dev/null; then
+              if ! ${pkgs.patch}/bin/patch -p1 -d "$dir" --forward --no-backup-if-mismatch -r - < ${./patches/pi-clm-prompt-section.patch}; then
+                echo "warning: failed to apply pi-clm-prompt-section.patch to $dir" >&2
+              fi
+            fi
             # Appended, not patched: a reinstall drops it and the next start re-adds it.
             brief="$dir/steering/house-brief.md"
             if [ -f "$brief" ] && ! ${pkgs.gnugrep}/bin/grep -q "icedos:done-needs-tool-result" "$brief"; then
@@ -644,9 +649,9 @@
                 echo "warning: failed to apply pi-rlm-child-extensions.patch to $dir" >&2
               fi
             fi
-            if [ -d "$dir" ] && ! ${pkgs.gnugrep}/bin/grep -q "pi-rlm-mode.patch v4" "$dir/src/index.ts" 2>/dev/null; then
+            if [ -d "$dir" ] && ! ${pkgs.gnugrep}/bin/grep -q "pi-rlm-mode.patch v5" "$dir/src/index.ts" 2>/dev/null; then
               # An older version cannot be patched over; pi reinstalls the package and the npm shim patches it.
-              if ${pkgs.gnugrep}/bin/grep -q "clmSection" "$dir/src/index.ts" 2>/dev/null; then
+              if ${pkgs.gnugrep}/bin/grep -q "clmSection\|pi-rlm-mode.patch v" "$dir/src/index.ts" 2>/dev/null; then
                 rm -rf "$dir"
               elif ! ${pkgs.patch}/bin/patch -p1 -d "$dir" --forward --no-backup-if-mismatch -r - < ${./patches/pi-rlm-mode.patch}; then
                 echo "warning: failed to apply pi-rlm-mode.patch to $dir" >&2
