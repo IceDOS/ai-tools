@@ -219,6 +219,8 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   through `lib/apply-patch.sh`, which applies a patch whole or not at all and warns at every start while one does not fit:
   `patches/pi-rlm-child-extensions.patch` loads `PI_RLM_EXTENSIONS` into `rlm()` children, and
   `patches/pi-rlm-mode.patch` reads `--rlm` at session start, starts in RLM mode when `PI_RLM_AUTOLOAD=1` (`recursive-language-models.autoload`), and in RLM mode swaps only pi's built-in coding tools for ipython, keeping extension and MCP tools, their guidelines, pi-clm's guidance and pi's skills list (pi drops it when read and bash are inactive).
+  When bumping its `vN` marker, add a comment line for the new one and keep the older ones (one marker per line): wrappers of still-running
+  sessions share the npm dir and re-patch or delete a copy without their own marker.
   Both this patch and `patches/pi-clm-prompt-section.patch` edit `event.systemPromptOptions` and never return `systemPrompt`: a returned
   prompt replaces the whole one, so `APPEND_SYSTEM.md`, AGENTS.md files and the MCP server list never reach the model. `rlm()` children
   (depth > 0) get only what the parent passes.

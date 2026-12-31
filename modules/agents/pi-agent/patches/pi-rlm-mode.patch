@@ -9,10 +9,11 @@
  import { addUsage, emptyUsage, runChildRlm } from "./child.ts";
  import { registerIpythonTool, type NestedUsage } from "./ipython-tool.ts";
  import { KernelProcess, type RlmReply, type RlmRequest } from "./kernel.ts";
-@@ -65,6 +65,24 @@
+@@ -65,6 +65,25 @@
  	}
  }
  
++// Superseded markers, kept so wrappers of still-running older sessions leave this copy alone: pi-rlm-mode.patch v4
 +// icedos pi-rlm-mode.patch v5. RLM mode swaps only these for ipython; other tools stay.
 +const BUILTIN_TOOLS = new Set(["read", "bash", "edit", "write", "grep", "find", "ls"]);
 +
@@ -34,7 +35,7 @@
  export default function (pi: ExtensionAPI) {
  	// Our own depth in the rlm() recursion (0 = root interactive agent).
  	const depth = Number.parseInt(process.env.PI_RLM_DEPTH ?? "", 10) || 0;
-@@ -182,7 +200,7 @@
+@@ -182,7 +201,7 @@
  		if (!defaultTools) {
  			defaultTools = active.includes("ipython") ? active : [...active, "ipython"];
  		}
@@ -43,7 +44,7 @@
  	};
  
  	const restoreTools = () => {
-@@ -268,7 +286,11 @@
+@@ -268,7 +287,11 @@
  			snapshotPath = null;
  		}
  
@@ -55,7 +56,7 @@
  			// restore a mode persisted by /rlm in a previous run of this session
  			for (const entry of ctx.sessionManager.getEntries()) {
  				if (entry.type === "custom" && entry.customType === MODE_ENTRY_TYPE) {
-@@ -295,10 +317,21 @@
+@@ -295,10 +318,21 @@
  		}
  		const info = { cwd: ctx.cwd, depth, maxDepth: getMaxDepth() };
  		const harness = buildHarnessSection(loadGlobalHarness(globalHarnessPath), loadLocalHarness(ctx));

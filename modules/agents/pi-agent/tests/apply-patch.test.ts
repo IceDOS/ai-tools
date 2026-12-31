@@ -47,3 +47,11 @@ test("one drifted hunk leaves the file untouched and warns", () => {
   assert.equal(r.after, source);
   assert.match(r.stderr, /warning: failed to apply p\.patch/);
 });
+
+test("pi-rlm-mode.patch carries the wrapper's marker and every older one since v4", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const wanted = Number(read("../icedos.nix").match(/grep -q "pi-rlm-mode\.patch v(\d+)"/)?.[1]);
+  const markers = [...read("../patches/pi-rlm-mode.patch").matchAll(/^\+.*pi-rlm-mode\.patch v(\d+)\b/gm)].map((m) => Number(m[1]));
+  assert.ok(wanted >= 5);
+  assert.deepEqual(markers.sort((a, b) => a - b), Array.from({ length: wanted - 3 }, (_, i) => i + 4));
+});
