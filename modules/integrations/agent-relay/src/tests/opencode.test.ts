@@ -60,12 +60,12 @@ function fakeOpencode(initialSessions: any[] = []) {
   const ctx = {
     location: { directory: "/project" },
     session: {
-      get: async (id: string) => {
-        const s = sessions.get(id);
-        if (!s) throw new Error(`session not found: ${id}`);
+      // Like OpenCode 2: a bare ID string is a schema error.
+      get: async (input: { sessionID: string }) => {
+        const s = sessions.get(input?.sessionID);
+        if (!s) throw new Error(`session not found: ${JSON.stringify(input)}`);
         return s;
       },
-      list: async () => Array.from(sessions.values()),
       synthetic: async (input: any) => {
         syntheticCalls.push(input);
         return { ok: true };

@@ -98,7 +98,7 @@ export function createPlugin(
         while (currId) {
           chain.push(currId);
           try {
-            const s = await ctx.session.get(currId);
+            const s = await ctx.session.get({ sessionID: currId });
             if (!s?.parentID) {
               for (const id of chain) rootCache.set(id, currId);
               return currId;
@@ -157,7 +157,7 @@ export function createPlugin(
 
         let sessionDir: string | undefined;
         try {
-          const s = await ctx.session.get(rootSessionID);
+          const s = await ctx.session.get({ sessionID: rootSessionID });
           sessionDir = s?.location?.directory;
         } catch {}
 
@@ -182,32 +182,6 @@ export function createPlugin(
         rootSessions.set(rootSessionID, entry);
         return entry;
       };
-
-      // Startup sweep: remove stale pins, roots, and dead relay records.
-      try {
-        const list = await ctx.session.list();
-        const validIds = new Set<string>(list.map((s: any) => s.id));
-        const opencodePinsDir = relay.pinDir("opencode");
-        if (fs.existsSync(opencodePinsDir)) {
-          for (const f of fs.readdirSync(opencodePinsDir)) {
-            if (!f.endsWith(".txt")) continue;
-            const sid = f.slice(0, -4);
-            if (!validIds.has(sid)) relay.removePin("opencode", sid);
-          }
-        }
-        if (fs.existsSync(rootsDir)) {
-          for (const f of fs.readdirSync(rootsDir)) {
-            if (!f.endsWith(".json")) continue;
-            const sid = f.slice(0, -5);
-            if (!validIds.has(sid)) fs.rmSync(path.join(rootsDir, f), { force: true });
-          }
-        }
-        for (const s of relay.sessions()) {
-          if (s.kind === "opencode" && s.pid === process.pid && s.scope && !validIds.has(s.scope)) {
-            relay.unregister(s.id);
-          }
-        }
-      } catch {}
 
       // Inject relay instructions into model requests for root sessions and subagents.
       const injectRelayId = async (event: any) => {
