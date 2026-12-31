@@ -987,9 +987,9 @@
                 # footer, markdown and syntax highlighting use. A pi bump that moves dark.json
                 # skips the theme rather than failing the build.
                 piThemeFile = "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo/dist/modes/interactive/theme/dark.json";
-                # Accent slots (base08-0F) are mixed 40% toward base05 so saturated schemes
-                # read as pi's own pastel palette instead of full-strength UI colours.
-                softSlots = map (n: "base0${n}") (lib.stringToCharacters "89ABCDEF");
+                # Mixed 40% toward base05: accents (base08-0F) turn pastel like pi's own palette, and
+                # base04, a near-background grey in some schemes, becomes legible as secondary text.
+                softSlots = map (n: "base0${n}") (lib.stringToCharacters "489ABCDEF");
                 softWeight = 40;
                 mixHex =
                   a: b:
