@@ -202,8 +202,8 @@ Point this repo's `overrideUrl` at the local checkout in the config root
   cannot sit in a bucket nothing burns. Requests copy opencode's wire shape (header names and
   order, body key order, a per-prompt trace; compared with 2.7.0), but sessions, the project hash and traces stay per
   process and change on every rotation, and OpenCode's title request inside the session is not copied (terminal-title
-  sends its own, under its own session), so nothing links requests across rotations. Two known differences: opencode
-  gzips request bodies and sets `strict: false` on tools. llamacpp
+  sends its own, under its own session), so nothing links requests across rotations. Bodies are gzipped in the bun
+  child and tools carry `strict: false`, both as opencode sends them. llamacpp
   adds `inline.llamacpp-lifecycle` and alimit adds `inline.alimit` with `mkDefault`. pi-clm's other
   `PI_CLM_*` env goes into the wrapper as `--set-default`. Check sources with `tests/typecheck.sh`.
   `packages` entries go into settings.json `packages` and pi installs them, with `npmCommand` set to

@@ -55,7 +55,7 @@ async function main() {
     res = await fetch(spec.url, {
       method: spec.method || "POST",
       headers: spec.headers || {},
-      body: spec.body,
+      body: spec.headers?.["content-encoding"] === "gzip" ? Bun.gzipSync(spec.body) : spec.body,
       redirect: "follow",
     });
   } catch (err) {
@@ -799,6 +799,12 @@ export function ensureShaped(
     body.max_completion_tokens = publishedModels.find((model) => model.id === body.model)!.maxTokens;
   }
 
+  // opencode marks every tool non-strict, as the last key.
+  body.tools = body.tools.map((t: any) => {
+    const { strict: _strict, ...fn } = t.function ?? {};
+    return { ...t, function: { ...fn, strict: false } };
+  });
+
   body.stream = true;
   body.stream_options = { include_usage: true };
   const { model, messages, tools, stream, stream_options, max_completion_tokens, ...bodyRest } = body;
@@ -814,7 +820,7 @@ export function ensureShaped(
   // Drop what opencode never sends (the SDK's x-stainless-* and accept) and what is rebuilt below.
   const extra: Record<string, string> = {};
   for (const [name, value] of incoming) {
-    if (/^(authorization|content-type|user-agent|accept|b3|traceparent)$|^x-stainless-|^x-opencode-|^x-session-/.test(name)) continue;
+    if (/^(authorization|content-encoding|content-type|user-agent|accept|b3|traceparent)$|^x-stainless-|^x-opencode-|^x-session-/.test(name)) continue;
     extra[name] = value;
   }
 
@@ -833,6 +839,8 @@ export function ensureShaped(
   const spanId = hex(8);
   const headers: Record<string, string> = {
     authorization,
+    // The bun child compresses the body, as opencode does.
+    "content-encoding": "gzip",
     "content-type": "application/json",
     "user-agent": ZEN_USER_AGENT,
     b3: `${trace.traceId}-${spanId}-1-${hex(8)}`,

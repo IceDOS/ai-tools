@@ -304,12 +304,22 @@ function testOpencodeMimic() {
 
   const first = shape([user]);
   assert.deepStrictEqual(Object.keys(hdr(first)), [
-    "authorization", "content-type", "user-agent", "b3", "traceparent", "x-opencode-client",
+    "authorization", "content-encoding", "content-type", "user-agent", "b3", "traceparent", "x-opencode-client",
     "x-opencode-project", "x-opencode-session", "x-opencode-session-id", "x-session-affinity", "x-session-id",
   ]);
   assert.deepStrictEqual(Object.keys(JSON.parse(first.init.body as string)), [
     "model", "messages", "tools", "stream", "stream_options", "max_completion_tokens", "reasoning_effort", "tool_choice",
   ]);
+
+  const [tool0] = JSON.parse(
+    ensureShaped(zen, {
+      body: JSON.stringify({
+        messages: [user], model: "big-pickle", stream: true,
+        tools: [{ type: "function", function: { name: "read", strict: true, description: "d", parameters: {} } }],
+      }),
+    }).init.body as string,
+  ).tools;
+  assert.deepStrictEqual(Object.entries(tool0.function).at(-1), ["strict", false]);
 
   // A retry and the tool-loop steps of one prompt share its trace, each with its own span.
   const retry = shape([user]);
