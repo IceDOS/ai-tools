@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { getDataDir, loadHarness, renderEntries, buildHarnessSection, rlmChildrenArgs } from "../index.js";
+import plugin, { getDataDir, loadHarness, renderEntries, buildHarnessSection, rlmChildrenArgs } from "../index.js";
 
 test("getDataDir respects PLUGIN_DATA, XDG_STATE_HOME, and default fallback", () => {
   const origPluginData = process.env.PLUGIN_DATA;
@@ -73,4 +73,18 @@ test("rlmChildrenArgs builds CLI args for listing or child transcript", () => {
   assert.deepEqual(rlmChildrenArgs("ses_123", "c1"), ["children", "--session", "ses_123", "c1"]);
   assert.deepEqual(rlmChildrenArgs("ses_123", "#2"), ["children", "--session", "ses_123", "#2"]);
   assert.deepEqual(rlmChildrenArgs("ses_123", "  2d965733  "), ["children", "--session", "ses_123", "2d965733"]);
+});
+
+test("/rlm-children shows its report without starting a model turn", async () => {
+  let command;
+  const sent = [];
+  await plugin.setup({
+    options: { rlmBin: "/nonexistent/rlm" },
+    session: { hook: async () => {}, synthetic: async (input) => void sent.push(input) },
+    command: { transform: async (fn) => fn({ add: (c) => (command = c) }) },
+  });
+  await command.execute({ sessionID: "ses_1" });
+  assert.equal(sent[0].resume, false);
+  assert.match(sent[0].description, /^Failed to inspect children: /);
+  assert.equal(sent[0].description, sent[0].text);
 });

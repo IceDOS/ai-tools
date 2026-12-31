@@ -326,7 +326,8 @@ export default {
         description: "VPN rotation service: /vpn-rotate [status|cancel|clear]",
         execute: async (input) => {
           const text = await control(command, input.prompt?.text);
-          await ctx.session.synthetic?.({ sessionID: input.sessionID, text });
+          // The TUI shows only the description; resume false answers without a model turn.
+          await ctx.session.synthetic?.({ sessionID: input.sessionID, text, description: text, resume: false });
         },
       });
     });

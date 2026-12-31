@@ -113,23 +113,17 @@ export default {
         name: "rlm-children",
         description: "Show running and finished RLM children",
         execute: async (input) => {
-          const cliArgs = rlmChildrenArgs(input.sessionID, input?.prompt?.text);
+          let text;
           try {
-            const { stdout } = await execFileAsync(rlmBin, cliArgs, {
+            const { stdout } = await execFileAsync(rlmBin, rlmChildrenArgs(input.sessionID, input?.prompt?.text), {
               env: { ...process.env, PLUGIN_DATA: dataDir, RLM_SELF: rlmBin },
             });
-            const report = stdout && stdout.trim() ? stdout.trim() : "No child logs found.";
-            if (ctx.session.synthetic) {
-              await ctx.session.synthetic({ sessionID: input.sessionID, text: report });
-            }
+            text = stdout.trim() || "No child logs found.";
           } catch (err) {
-            if (ctx.session.synthetic) {
-              await ctx.session.synthetic({
-                sessionID: input.sessionID,
-                text: `Failed to inspect children: ${err.message || String(err)}`,
-              });
-            }
+            text = `Failed to inspect children: ${err.message || String(err)}`;
           }
+          // The TUI shows only the description; resume false answers without a model turn.
+          await ctx.session.synthetic?.({ sessionID: input.sessionID, text, description: text, resume: false });
         },
       });
     });
